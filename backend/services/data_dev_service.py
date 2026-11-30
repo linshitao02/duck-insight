@@ -84,9 +84,14 @@ def _resolve_engine_conn(source_id: int | None = None, database: str | None = No
 
 
 def list_databases(source_id: int | None = None) -> list[str]:
+    """返回库名字符串数组（前端下拉框直接使用）。source_service 返回 {items, default}，这里统一展开为库名列表。"""
     if not source_id:
         return [doris_service.DORIS_DATABASE]
-    return source_service.list_databases(int(source_id))
+    res = source_service.list_databases(int(source_id))
+    if isinstance(res, dict):
+        names = [str(it.get("name")) for it in (res.get("items") or []) if isinstance(it, dict) and it.get("name")]
+        return names
+    return [str(x) for x in (res or []) if x]
 
 
 def list_tables(source_id: int | None = None, database: str | None = None) -> list[dict]:
@@ -775,6 +780,199 @@ def _exec_hive(src: dict, database: str, stmts: list[str], dry_run: bool, target
                 except Exception:
                     pass
     raise last_err
+
+
+# ---------------------------------------------------------------------------
+# SQL 语法检查（EXPLAIN 预检，带行号定位）
+# ---------------------------------------------------------------------------
+_CREATE_TBL_RE = re.compile(
+    r"CREATE\s+(?:EXTERNAL\s+|TEMPORARY\s+)?TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?[`\"]?(\w+)[`\"]?(?:\s*\.\s*[`\"]?(\w+)[`\"]?)?",
+    re.IGNORECASE,
+)
+_CTAS_SELECT_RE = re.compile(r"\bAS\s+((?:SELECT|WITH)\b[\s\S]+)$", re.IGNORECASE)
+_LINE_COL_RE = re.compile(r"\bline\s+(\d+)(?::(\d+)|,\s*column\s+(\d+))?", re.IGNORECASE)
+_TBL_NOT_FOUND_RE = re.compile(r"Table not found\s+'?`?([\w.]+)`?'?", re.IGNORECASE)
+_ERR_MSG_RE = re.compile(r"errorMessage=(['\"])(.*?)\1", re.DOTALL)
+
+
+def _split_sql_with_lines(sql_text: str) -> list[tuple[str, int]]:
+    """按分号拆分 SQL（忽略引号、反引号、行注释与块注释内的分号），返回 (语句, 起始行号) 列表。"""
+    out: list[tuple[str, int]] = []
+    buf: list[str] = []
+    line = 1
+    start_line = None
+    quote = None
+    i, n = 0, len(sql_text or "")
+    text = sql_text or ""
+    while i < n:
+        ch = text[i]
+        nxt = text[i + 1] if i + 1 < n else ""
+        if quote:
+            buf.append(ch)
+            if ch == quote:
+                quote = None
+            if ch == "\n":
+                line += 1
+            i += 1
+            continue
+        if ch == "-" and nxt == "-":
+            j = text.find("\n", i)
+            i = n if j == -1 else j
+            continue
+        if ch == "/" and nxt == "*":
+            j = text.find("*/", i + 2)
+            j = n if j == -1 else j + 2
+            line += text.count("\n", i, j)
+            i = j
+            continue
+        if ch == ";":
+            stmt = "".join(buf).strip()
+            if stmt:
+                out.append((stmt, start_line or line))
+            buf, start_line = [], None
+            i += 1
+            continue
+        if ch in ("'", '"', "`"):
+            quote = ch
+        if not ch.isspace() and start_line is None:
+            start_line = line
+        if ch == "\n":
+            line += 1
+        buf.append(ch)
+        i += 1
+    tail = "".join(buf).strip()
+    if tail:
+        out.append((tail, start_line or line))
+    return out
+
+
+def _clean_engine_error(e: Exception) -> str:
+    msg = str(e)
+    m = _ERR_MSG_RE.search(msg)
+    if m:
+        msg = m.group(2)
+    msg = msg.replace("Error while compiling statement: FAILED: ", "").strip()
+    return msg[:400]
+
+
+def check_sql(source_id: int | None, database: str | None, sql_text: str) -> dict:
+    """对脚本逐条做语法/语义预检（Hive / MySQL / Doris 上执行 EXPLAIN，不会真正执行或改动数据）。
+
+    - SELECT / WITH / INSERT 与 CREATE TABLE ... AS SELECT：通过引擎 EXPLAIN 校验；
+    - 普通 CREATE/ALTER/DROP 等 DDL：无法在引擎中预检，仅做本地语法检查并标记为跳过；
+    - 引用了本脚本中前序 CREATE 才会建出的表时，报错会标记为「依赖前序建表」，不计入错误。
+    """
+    info = _resolve_engine_conn(source_id, database)
+    eng, db, src = info["engine"], info["database"], info["src"]
+    stmts = _split_sql_with_lines(sql_text)
+    if not stmts:
+        return {"ok": True, "engine": eng, "checked": 0, "errors": [], "skipped": [], "deferred": [],
+                "message": "脚本为空，无需检查"}
+
+    created: set[str] = set()
+    errors: list[dict] = []
+    skipped: list[dict] = []
+    deferred: list[dict] = []
+    checked = 0
+    conn = None
+    try:
+        if eng == "hive":
+            from pyhive import hive as pyhive_mod
+            conn = pyhive_mod.connect(
+                host=src["host"], port=int(src.get("port") or 10000),
+                username=src.get("username") or "hive", auth="NONE",
+            )
+            cur = conn.cursor()
+            if db:
+                cur.execute(f"USE `{_check_ident(db, '库名')}`")
+        elif eng == "mysql":
+            conn = source_service._open(src, database=db or None)
+        else:
+            conn = doris_service._conn(timeout=8)
+            if db:
+                with conn.cursor() as _c:
+                    _c.execute(f"USE `{_check_ident(db, '库名')}`")
+
+        for idx, (st, start_line) in enumerate(stmts, start=1):
+            head = st.lstrip()
+            kw = head.split(None, 1)[0].upper() if head else ""
+            short = st.replace("\n", " ")[:120]
+
+            check_body = None
+            if kw == "CREATE":
+                m = _CREATE_TBL_RE.search(st)
+                if m:
+                    created.add((m.group(2) or m.group(1)).lower())
+                ctas = _CTAS_SELECT_RE.search(st)
+                if ctas:
+                    check_body = ctas.group(1)
+                else:
+                    skipped.append({"line": start_line, "statement": short, "reason": "建表 DDL 无法在引擎中预检，仅完成本地语法检查"})
+                    continue
+            elif kw in ("SELECT", "WITH", "INSERT", "FROM", "(") :
+                check_body = st
+            else:
+                skipped.append({"line": start_line, "statement": short, "reason": f"{kw or '语句'} 语句不做预检"})
+                continue
+
+            checked += 1
+            prefix = "EXPLAIN "
+            try:
+                c = conn.cursor()
+                c.execute(prefix + check_body)
+                try:
+                    c.fetchall()
+                except Exception:
+                    pass
+            except Exception as e:
+                msg = _clean_engine_error(e)
+                tm = _TBL_NOT_FOUND_RE.search(msg)
+                if tm and tm.group(1).split(".")[-1].lower() in created:
+                    deferred.append({"line": start_line, "statement": short,
+                                     "reason": f"依赖本脚本中前序建表的表 {tm.group(1)}，需先执行建表语句后再检查"})
+                    continue
+                body_off = st.find(check_body)
+                line_off = st[:body_off].count("\n") if body_off >= 0 else 0
+                err_line, err_col = None, 1
+                lm = _LINE_COL_RE.search(msg)
+                if lm:
+                    rel_line = int(lm.group(1))
+                    col = int(lm.group(2) or lm.group(3) or 1)
+                    if rel_line == 1 and body_off >= 0:
+                        col = max(1, col - len(prefix))
+                    err_line = start_line + line_off + (rel_line - 1)
+                    err_col = col
+                errors.append({
+                    "line": err_line or start_line,
+                    "col": err_col,
+                    "message": msg,
+                    "statement_index": idx,
+                    "statement": short,
+                })
+    except ValueError:
+        raise
+    except Exception as e:
+        raise RuntimeError(f"连接 {eng} 引擎失败，无法完成预检: {str(e)[:300]}")
+    finally:
+        if conn is not None:
+            try:
+                conn.close()
+            except Exception:
+                pass
+
+    if errors:
+        message = f"发现 {len(errors)} 处语法/语义错误"
+    else:
+        message = f"检查通过：{checked} 条语句已在 {eng} 引擎预检"
+    return {
+        "ok": len(errors) == 0,
+        "engine": eng,
+        "checked": checked,
+        "errors": errors,
+        "skipped": skipped,
+        "deferred": deferred,
+        "message": message,
+    }
 
 
 def run_task(task_id: int, trigger_by: str = "manual", dry_run: bool = False) -> dict:

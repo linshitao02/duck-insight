@@ -210,7 +210,7 @@ PROPERTIES ("replication_num" = "1");
 | code | 稳定编号，如 `gmv_pay` |
 | name | 中文名 |
 | grain | `day`、`store`、`category`、`channel` |
-| includes_refund | `exclude` / `include` / `net` |
+| caliber_tags | 口径标签 JSON 数组（通用多值，如 `["已扣除退款"]`、`["含税","权责发生制"]`），按业务域给预设，可自定义；替代原仅适用于订单域的 `includes_refund` 枚举（保留旧列兼容，后续可删除） |
 | formula_note | 给人读的口径，问数回答必须引用原文 |
 | sql_template | 带 `${start_date}`、`${end_date}` 的 Doris SQL，只允许查询已登记视图 |
 | status | `draft` / `published` |

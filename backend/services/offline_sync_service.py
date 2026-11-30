@@ -459,9 +459,23 @@ def _register_hive_table(task: dict, hdfs_path: str) -> str:
             f"CREATE EXTERNAL TABLE IF NOT EXISTS `{db}`.`{tbl}` ({col_defs}) "
             f"{fmt} LOCATION '{HDFS_DEFAULT_FS}{hdfs_path}'"
         )
+        # 表已存在时 IF NOT EXISTS 会跳过，此处校验 Location 与本次 DataX 写入路径是否一致，不一致则对齐（外部表仅修改元数据，不删数据）
+        target_loc = f"{HDFS_DEFAULT_FS}{hdfs_path}"
+        cur.execute(f"DESCRIBE FORMATTED `{db}`.`{tbl}`")
+        cur_loc = ""
+        for r in cur.fetchall() or []:
+            if str(r[0] or "").strip().lower().startswith("location"):
+                cur_loc = str(r[1] or "").strip()
+                break
+        relocated = False
+        if cur_loc and cur_loc.rstrip("/") != target_loc.rstrip("/"):
+            cur.execute(f"ALTER TABLE `{db}`.`{tbl}` SET LOCATION '{target_loc}'")
+            relocated = True
     finally:
         conn.close()
-    return f"Hive 外部表 `{db}`.`{tbl}` 已就绪（不存在则新建，已存在则跳过） -> {HDFS_DEFAULT_FS}{hdfs_path}"
+    action = f"已将表位置由 {cur_loc} 对齐到写入路径" if relocated else "已就绪（位置一致）"
+    return f"Hive 外部表 `{db}`.`{tbl}` {action} -> {target_loc}"
+
 
 
 # ---------------------------------------------------------------------------
@@ -614,6 +628,7 @@ def build_datax_json(task: dict, mask_secret: bool = False) -> dict:
 def _serialize_task(r: dict) -> dict:
     d = row_to_dict(r)
     d["columns"] = loads(d.get("columns_json"), [])
+    d["category"] = (d.get("category") or "").strip()
     return d
 
 
@@ -637,6 +652,7 @@ def save_task(payload: dict, user: dict | None = None, task_id: int | None = Non
     edit_mode = (payload.get("edit_mode") or "wizard").lower()
     task_obj = {
         "name": name,
+        "category": (payload.get("category") or "").strip()[:64],
         "description": (payload.get("description") or "").strip(),
         "source_id": payload.get("source_id") or None,
         "source_db": (payload.get("source_db") or DEFAULT_SRC_MYSQL_DB).strip(),
@@ -787,3 +803,75 @@ def run_sync_task(task_id: int, trigger_by: str = "manual") -> dict:
         )
         execute("UPDATE offline_sync_task SET last_status='FAILED', last_run_time=CURRENT_TIMESTAMP WHERE id=%s", (int(task_id),))
         return row_to_dict(query("SELECT * FROM offline_sync_run WHERE id=%s", (run_id,), one=True))
+
+
+def get_target_columns(target_type: str, database: str = "", table: str = "") -> dict:
+    """读取目标表（Hive / Doris）已存在的字段结构，用于两端字段对照与同名自动匹配。"""
+    tt = (target_type or "").lower().strip()
+    tbl = (table or "").strip().strip("`")
+    db = (database or "").strip().strip("`")
+    if not tbl or tt not in ("hive", "doris"):
+        return {"exists": False, "columns": []}
+
+    if "." in tbl and not db:
+        db, tbl = [p.strip().strip("`") for p in tbl.split(".", 1)]
+
+    if tt == "hive":
+        try:
+            from pyhive import hive as pyhive_mod
+        except Exception as e:
+            raise RuntimeError(f"未安装 pyhive 驱动: {e}")
+        host = os.environ.get("HIVE_HOST") or "192.168.139.10"
+        port = int(os.environ.get("HIVE_PORT") or 10000)
+        db_name = db or "ods"
+        conn = pyhive_mod.connect(host=host, port=port, username=HDFS_USER, database=db_name)
+        try:
+            cur = conn.cursor()
+            try:
+                cur.execute(f"DESCRIBE `{db_name}`.`{tbl}`")
+                rows = cur.fetchall() or []
+            except Exception as e:
+                if "Table not found" in str(e) or "SemanticException" in str(e):
+                    return {"exists": False, "columns": []}
+                raise
+            cols = []
+            for r in rows:
+                name = str(r[0] or "").strip()
+                if not name or name.startswith("#"):
+                    break
+                ctype = str(r[1] or "string").strip()
+                comment = str(r[2] or "").strip() if len(r) > 2 else ""
+                cols.append({"name": name, "type": ctype, "comment": comment})
+            return {"exists": len(cols) > 0, "columns": cols}
+        finally:
+            conn.close()
+
+    if tt == "doris":
+        db_name = db or doris_service.DORIS_DATABASE
+        conn = doris_service._conn(timeout=8)
+        try:
+            with conn.cursor() as cur:
+                try:
+                    cur.execute(f"SHOW FULL COLUMNS FROM `{db_name}`.`{tbl}`")
+                    rows = cur.fetchall() or []
+                except Exception as e:
+                    if "Unknown table" in str(e) or "doesn't exist" in str(e) or "1105" in str(e):
+                        return {"exists": False, "columns": []}
+                    raise
+                cols = []
+                for r in rows:
+                    if isinstance(r, dict):
+                        name = str(r.get("Field") or r.get("field") or "").strip()
+                        ctype = str(r.get("Type") or r.get("type") or "varchar").strip()
+                        comment = str(r.get("Comment") or r.get("comment") or "").strip()
+                    else:
+                        name = str(r[0] or "").strip()
+                        ctype = str(r[1] or "varchar").strip()
+                        comment = str(r[8] or "").strip() if len(r) > 8 else ""
+                    if name:
+                        cols.append({"name": name, "type": ctype, "comment": comment})
+                return {"exists": len(cols) > 0, "columns": cols}
+        finally:
+            conn.close()
+
+    return {"exists": False, "columns": []}

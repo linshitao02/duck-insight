@@ -65,6 +65,7 @@ const routes = [
 
       // 一级分类：系统管理
       { path: 'llm', name: 'LLM', component: () => import('@/views/LLMConfig.vue'), meta: { title: 'LLM / 提示词', icon: 'Setting', group: '系统管理' } },
+      { path: 'domains', name: 'BusinessDomain', component: () => import('@/views/BusinessDomain.vue'), meta: { title: '业务域管理', icon: 'CollectionTag', roles: ['admin'], group: '系统管理' } },
       { path: 'user', name: 'User', component: () => import('@/views/User.vue'), meta: { title: '用户管理', icon: 'User', roles: ['admin'], group: '系统管理' } },
     ]
   }

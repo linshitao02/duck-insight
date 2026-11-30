@@ -148,6 +148,8 @@ export const deleteMetric = (id) => request({ url: `/metric/${id}`, method: 'del
 export const publishMetric = (code) => request({ url: `/metric/${encodeURIComponent(code)}/publish`, method: 'post' })
 export const publishAllMetrics = () => request({ url: '/metric/publish-all', method: 'post' })
 export const previewMetric = (code) => request({ url: `/metric/${encodeURIComponent(code)}/preview` })
+export const validateMetricSql = (data) => request({ url: '/metric/sql/validate', method: 'post', data, timeout: 30000 })
+export const dryRunMetricSql = (data) => request({ url: '/metric/sql/dry-run', method: 'post', data, timeout: 60000 })
 
 export const listMetricTerms = () => request({ url: '/metric/terms' })
 export const saveMetricTerm = (data, id) => id
@@ -258,6 +260,7 @@ export const refreshRealtimeTask = (id) => request({ url: `/realtime/tasks/${id}
 export const fetchRealtimeSourceSchema = (sid, data) => request({ url: `/realtime/source/${sid}/schema`, method: 'post', data })
 export const listKafkaTopics = () => request({ url: '/realtime/topics' })
 export const createKafkaTopic = (data) => request({ url: '/realtime/topics', method: 'post', data })
+export const updateKafkaTopic = (name, data) => request({ url: `/realtime/topics/${encodeURIComponent(name)}`, method: 'put', data })
 export const deleteKafkaTopic = (name) => request({ url: `/realtime/topics/${encodeURIComponent(name)}`, method: 'delete' })
 
 // Doris 实时入库（Routine Load / DWD 实时表 / SQL 控制台）
@@ -267,12 +270,14 @@ export const previewDorisTable = (table, limit = 20) => request({ url: `/doris/t
 export const listDorisRoutineLoads = () => request({ url: '/doris/routine-loads' })
 export const createDorisRoutineLoad = (data) => request({ url: '/doris/routine-loads', method: 'post', data })
 export const controlDorisRoutineLoad = (jobName, action) => request({ url: `/doris/routine-loads/${encodeURIComponent(jobName)}/${action}`, method: 'post' })
+export const updateDorisRoutineLoadCategory = (jobName, category) => request({ url: `/doris/routine-loads/${encodeURIComponent(jobName)}/category`, method: 'put', data: { category } })
 export const executeDorisSql = (sql) => request({ url: '/doris/sql/execute', method: 'post', data: { sql } })
 
 // 离线数据同步（DataX -> Hadoop HDFS / Doris）
 export const getOfflineSyncStatus = () => request({ url: '/offline/sync/status' })
 export const listOfflineSourceTables = (params) => request({ url: '/offline/sync/source/tables', params })
 export const getOfflineSourceColumns = (params) => request({ url: '/offline/sync/source/columns', params })
+export const getOfflineTargetColumns = (params) => request({ url: '/offline/sync/target/columns', params })
 export const getOfflineTypeOptions = (params) => request({ url: '/offline/sync/type-options', params })
 export const previewOfflineDataxJson = (data) => request({ url: '/offline/sync/preview-json', method: 'post', data })
 export const listOfflineSyncTasks = () => request({ url: '/offline/sync/tasks' })
@@ -297,6 +302,7 @@ export const saveDevFolder = (data, id) => id
   : request({ url: '/dev/folders', method: 'post', data })
 export const deleteDevFolder = (id) => request({ url: `/dev/folders/${id}`, method: 'delete' })
 export const listDevDatabases = (params) => request({ url: '/dev/databases', params })
+export const checkDevSql = (data) => request({ url: '/dev/sql/check', method: 'post', data, timeout: 120000 })
 export const listDevTables = (params) => request({ url: '/dev/tables', params })
 export const getDevTableColumns = (table, params) => request({ url: `/dev/tables/${encodeURIComponent(table)}/columns`, params })
 export const compileDevCanvas = (data) => request({ url: '/dev/compile', method: 'post', data })
@@ -325,4 +331,14 @@ export const saveDataDag = (data, id) => id
 export const deleteDataDag = (id) => request({ url: `/dev/dags/${id}`, method: 'delete' })
 export const runDataDag = (id) => request({ url: `/dev/dags/${id}/run`, method: 'post', timeout: 300000 })
 export const pushDataDagToDs = (id) => request({ url: `/dev/dags/${id}/push-ds`, method: 'post', timeout: 60000 })
+export const getDataDagDsState = (id) => request({ url: `/dev/dags/${id}/ds-state`, method: 'get', timeout: 20000 })
+export const offlineDataDagFromDs = (id, data = {}) => request({ url: `/dev/dags/${id}/ds-offline`, method: 'post', data, timeout: 60000 })
 export const listDataDagRuns = (params) => request({ url: '/dev/dags/runs', params })
+
+// 系统管理：业务域管理（全站统一下拉主数据）
+export const listDomains = (params) => request({ url: '/domains', params })
+export const saveDomain = (data, id) => id
+  ? request({ url: `/domains/${id}`, method: 'put', data })
+  : request({ url: '/domains', method: 'post', data })
+export const toggleDomainStatus = (id, status) => request({ url: `/domains/${id}/status`, method: 'put', data: { status } })
+export const deleteDomain = (id) => request({ url: `/domains/${id}`, method: 'delete' })

@@ -29,7 +29,7 @@ def _metric_docs() -> list[dict]:
     docs = []
     for m in metric_service.list_metrics(published_only=True):
         syn = " ".join(syn_by_metric.get(m["code"], []))
-        text = f"{m.get('name') or ''} {m['code']} {m.get('domain') or ''} {m.get('formula_note') or ''} {m.get('refund_label') or ''} {syn}"
+        text = f"{m.get('name') or ''} {m['code']} {m.get('domain') or ''} {m.get('formula_note') or ''} {m.get('caliber_label') or ''} {syn}"
         docs.append({"id": m["code"], "text": text, "field_text": f"{m.get('name') or ''} {m['code']} {syn}", "payload": m})
     return docs
 

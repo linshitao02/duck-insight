@@ -72,6 +72,26 @@ def metric_publish_all():
     return ok({"results": res, "published": ok_cnt, "total": len(res)}, f"已发布 {ok_cnt}/{len(res)} 个指标视图")
 
 
+@metric_bp.route("/sql/validate", methods=["POST"])
+@admin_required
+def metric_sql_validate():
+    body = request.get_json(silent=True) or {}
+    try:
+        return ok(metric_service.validate_metric_sql(body))
+    except Exception as e:
+        return fail(str(e))
+
+
+@metric_bp.route("/sql/dry-run", methods=["POST"])
+@admin_required
+def metric_sql_dry_run():
+    body = request.get_json(silent=True) or {}
+    try:
+        return ok(metric_service.dry_run_metric_sql(body))
+    except Exception as e:
+        return fail(str(e))
+
+
 @metric_bp.route("/<code>/preview", methods=["GET"])
 @login_required
 def metric_preview(code):

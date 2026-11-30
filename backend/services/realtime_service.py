@@ -297,17 +297,19 @@ def get_task(tid):
     return _serialize_task(row)
 
 
-def _sync_topics_for_task(task_id, tables_cfg, channel=None):
+def _sync_topics_for_task(task_id, tables_cfg, channel=None, category=""):
     uid, uname = _user()
     ch = _default_channel(channel, task_id=task_id)
+    cat = (category or "").strip()[:64]
     for item in tables_cfg or []:
         tname = str(item.get("topic") or "").strip()
         if not tname:
             continue
-        exists = query("SELECT id FROM realtime_kafka_topic WHERE name=%s", (tname,), one=True)
+        exists = query("SELECT id, category FROM realtime_kafka_topic WHERE name=%s", (tname,), one=True)
         if not exists:
             insert("realtime_kafka_topic", {
                 "name": tname,
+                "category": cat,
                 "partitions": int(item.get("partitions") or 1),
                 "replication_factor": ch["topic_replication_factor"],
                 "retention_ms": ch["topic_retention_days"] * 86400 * 1000,
@@ -317,6 +319,8 @@ def _sync_topics_for_task(task_id, tables_cfg, channel=None):
                 "username": uname,
                 "status": 1,
             })
+        elif cat and not (exists.get("category") or "").strip():
+            update("realtime_kafka_topic", {"category": cat}, "id=%s", (exists["id"],))
 
 
 def save_task(body, tid=None):
@@ -354,10 +358,15 @@ def save_task(body, tid=None):
         )
 
     script_sql = body.get("script_sql") if "script_sql" in body else (existing.get("script_sql") if existing else "")
+    category = (
+        body.get("category") if "category" in body else (existing.get("category") if existing else "")
+    )
+    category = (category or "").strip()[:64]
 
     uid, uname = _user()
     payload = {
         "name": name,
+        "category": category,
         "description": (body.get("description") or "").strip(),
         "mode": mode,
         "source_id": int(source_id) if source_id else None,
@@ -398,7 +407,7 @@ def save_task(body, tid=None):
                 (task_id,),
             )
 
-    _sync_topics_for_task(task_id, tables, channel)
+    _sync_topics_for_task(task_id, tables, channel, category=category)
     return get_task(task_id)
 
 
@@ -894,6 +903,7 @@ def list_topics():
             items.append({
                 "id": None,
                 "name": t,
+                "category": "",
                 "partitions": None,
                 "replication_factor": None,
                 "retention_ms": None,
@@ -910,6 +920,7 @@ def create_topic(body):
     name = (body.get("name") or "").strip()
     if not name or not _TOPIC_RE.match(name):
         raise ValueError("主题名只允许字母、数字、下划线和短横线，且长度不超过 128")
+    category = (body.get("category") or "").strip()[:64]
     partitions = max(1, min(32, int(body.get("partitions") or 1)))
     replication = max(1, min(3, int(body.get("replication_factor") or 1)))
     retention_days = max(1, min(90, int(body.get("retention_days") or 7)))
@@ -929,6 +940,7 @@ def create_topic(body):
     uid, uname = _user()
     tid = insert("realtime_kafka_topic", {
         "name": name,
+        "category": category,
         "partitions": partitions,
         "replication_factor": replication,
         "retention_ms": retention_ms,
@@ -942,6 +954,37 @@ def create_topic(body):
     d["cluster_synced"] = True
     d["cluster_message"] = "已在 Kafka 创建" if state == "created" else "Kafka 中已存在，已登记到目录"
     return d
+
+
+def update_topic(name, body):
+    """更新 Kafka 主题的业务域/分类与备注（集群发现的主题会自动补登记）。"""
+    tname = (name or "").strip()
+    if not tname or not _TOPIC_RE.match(tname):
+        raise ValueError("主题名不合法")
+    category = (body.get("category") or "").strip()[:64]
+    remark = body.get("remark")
+    exists = query("SELECT id FROM realtime_kafka_topic WHERE name=%s AND status=1", (tname,), one=True)
+    if exists:
+        upd = {"category": category}
+        if remark is not None:
+            upd["remark"] = (remark or "").strip()
+        update("realtime_kafka_topic", upd, "id=%s", (exists["id"],))
+        row = query("SELECT * FROM realtime_kafka_topic WHERE id=%s", (exists["id"],), one=True)
+        return row_to_dict(row)
+    uid, uname = _user()
+    tid = insert("realtime_kafka_topic", {
+        "name": tname,
+        "category": category,
+        "partitions": 1,
+        "replication_factor": 1,
+        "retention_ms": 7 * 86400 * 1000,
+        "remark": (remark or "来自 Kafka 集群").strip(),
+        "user_id": uid,
+        "username": uname,
+        "status": 1,
+    })
+    row = query("SELECT * FROM realtime_kafka_topic WHERE id=%s", (tid,), one=True)
+    return row_to_dict(row)
 
 
 def delete_topic(name):

@@ -32,6 +32,67 @@ def _invalidates(*collections: str):
 
 _CODE_RE = re.compile(r"^[a-z][a-z0-9_]{1,48}$")
 
+# 口径标签：通用多值标签，替代仅适用于电商订单的「退款口径」枚举（财务等域口径维度更多）
+LEGACY_INCLUDES_REFUND_TAGS = {
+    "net": "已扣除退款",
+    "include": "含已退款原额",
+    "only_refund": "仅退款",
+    "exclude": "不含退款",
+}
+CALIBER_PRESETS = {
+    "电商交易": ["已扣除退款", "含已退款原额", "仅退款", "不含退款", "含未支付"],
+    "售后风控": ["仅退款", "含已退款原订单", "不含未支付"],
+    "财务域": ["含税", "不含税", "权责发生制", "收付实现制", "已扣手续费", "已扣退款", "已入账"],
+}
+
+
+def normalize_caliber_tags(raw) -> list[str]:
+    """把口径标签规范化为去重后的字符串列表（支持列表、JSON 数组字符串、逗号/顿号分隔文本）。"""
+    if raw is None:
+        return []
+    if isinstance(raw, str):
+        s = raw.strip()
+        if not s:
+            return []
+        if s.startswith("["):
+            try:
+                raw = json.loads(s)
+            except Exception:
+                raw = [s]
+        else:
+            raw = re.split(r"[,，、;；]", s)
+    out: list[str] = []
+    seen: set[str] = set()
+    for t in raw or []:
+        v = str(t or "").strip()[:32]
+        if v and v not in seen:
+            seen.add(v)
+            out.append(v)
+    return out[:10]
+
+
+def caliber_text(m: dict) -> str:
+    """口径标签拼成展示文本，供问数提示词与语义召回使用。"""
+    tags = normalize_caliber_tags(m.get("caliber_tags"))
+    if tags:
+        return "、".join(tags)
+    return (m.get("refund_label") or "").strip()
+
+
+def migrate_caliber_tags():
+    """幂等：为缺少 caliber_tags 的历史指标，由旧的 refund_label / includes_refund 生成口径标签。"""
+    rows = query(
+        "SELECT id, includes_refund, refund_label, caliber_tags FROM metric_definition "
+        "WHERE caliber_tags IS NULL OR caliber_tags = ''"
+    ) or []
+    for r in rows:
+        d = row_to_dict(r)
+        tags = normalize_caliber_tags(d.get("refund_label"))
+        if not tags:
+            legacy = LEGACY_INCLUDES_REFUND_TAGS.get((d.get("includes_refund") or "").strip())
+            tags = [legacy] if legacy else []
+        update("metric_definition", {"caliber_tags": dumps(tags)}, "id=%s", (d["id"],))
+
 # --------------------------------------------------------------------------- #
 # 默认种子数据（8 个核心电商指标 + 术语 + SQL 示例 + 权限策略 + 制度文档权限）
 # --------------------------------------------------------------------------- #
@@ -380,12 +441,14 @@ def ensure_default_metrics_and_semantics():
                 "status": 1,
             })
 
-    # 2. 8 个核心指标
+    # 2. 8 个核心指标（先迁移历史指标的口径标签，再补种子）
+    migrate_caliber_tags()
     for m in DEFAULT_METRICS:
         row = query("SELECT id FROM metric_definition WHERE code=%s", (m["code"],), one=True)
         if not row:
             insert("metric_definition", {
                 **m,
+                "caliber_tags": dumps(normalize_caliber_tags(m.get("refund_label"))),
                 "publish_status": "draft",
                 "version": 1,
                 "status": 1,
@@ -473,6 +536,8 @@ def _serialize_metric(row):
         return None
     d = row_to_dict(row)
     d["grain_list"] = [x.strip() for x in (d.get("grain") or "").split(",") if x.strip()]
+    d["caliber_tags"] = normalize_caliber_tags(d.get("caliber_tags")) or normalize_caliber_tags(d.get("refund_label"))
+    d["caliber_label"] = caliber_text(d)
     return d
 
 
@@ -578,6 +643,12 @@ def save_metric(payload, mid=None):
     if freshness == "offline" and not re.match(r"^[a-z][a-z0-9_]{2,63}$", view_name):
         raise ValueError("离线指标视图/表名仅允许小写字母、数字和下划线")
 
+    # 口径标签：优先取新字段 caliber_tags，兼容旧前端仅传 refund_label 的情况
+    raw_tags = payload.get("caliber_tags")
+    if raw_tags is None:
+        raw_tags = payload.get("refund_label")
+    caliber_tags = normalize_caliber_tags(raw_tags)
+
     data = {
         "name": name,
         "domain": (payload.get("domain") or "电商交易").strip(),
@@ -585,8 +656,8 @@ def save_metric(payload, mid=None):
         "unit": (payload.get("unit") or "").strip(),
         "agg_func": "RATIO" if payload.get("metric_type") == "ratio" else "SUM",
         "grain": (payload.get("grain") or "dt,store_id,category_id,channel").strip(),
-        "includes_refund": (payload.get("includes_refund") or "net").strip(),
-        "refund_label": (payload.get("refund_label") or "").strip(),
+        "caliber_tags": dumps(caliber_tags),
+        "refund_label": "、".join(caliber_tags)[:64],
         "formula_note": formula_note,
         "source_table": (payload.get("source_table") or ("dwd_order_item_rt" if freshness == "realtime" else "")).strip(),
         "view_name": view_name,
@@ -817,6 +888,217 @@ def _preview_offline_metric(m: dict) -> dict:
         "summary": summary,
         "by_channel": by_channel,
         "sample_rows": sample_rows,
+    }
+
+
+_FORBIDDEN_SQL_RE = re.compile(
+    r"\b(DROP|DELETE|UPDATE|INSERT|ALTER|TRUNCATE|CREATE|GRANT|REVOKE|MERGE|REPLACE)\b",
+    re.IGNORECASE,
+)
+
+
+def _static_check_metric_sql(sql: str, metric_type: str = "atomic") -> tuple[str, list[str]]:
+    """静态校验指标 SELECT SQL，返回清洗后的 SQL 与规范提示列表；不合法直接抛 ValueError。"""
+    cleaned = (sql or "").strip().rstrip(";").strip()
+    if not cleaned:
+        raise ValueError("指标 SELECT SQL 不能为空")
+    if not re.match(r"^(SELECT|WITH)\b", cleaned, re.IGNORECASE):
+        raise ValueError("指标 SQL 必须以 SELECT 或 WITH 开头")
+    if ";" in cleaned:
+        raise ValueError("指标 SQL 仅允许单条查询语句，请勿包含多条语句或多余分号")
+    m_bad = _FORBIDDEN_SQL_RE.search(cleaned)
+    if m_bad:
+        raise ValueError(f"指标 SQL 仅允许只读查询，禁止包含 {m_bad.group(1).upper()} 语句")
+
+    depth = 0
+    in_sq = False
+    i = 0
+    while i < len(cleaned):
+        ch = cleaned[i]
+        if ch == "'" and (i == 0 or cleaned[i - 1] != "\\"):
+            in_sq = not in_sq
+        elif not in_sq:
+            if ch == "(":
+                depth += 1
+            elif ch == ")":
+                depth -= 1
+                if depth < 0:
+                    raise ValueError("SQL 语法错误：存在多余的右括号 ')'")
+        i += 1
+    if in_sq:
+        raise ValueError("SQL 语法错误：存在未闭合的单引号")
+    if depth != 0:
+        raise ValueError(f"SQL 语法错误：存在 {depth} 个未闭合的左括号 '('")
+
+    warnings: list[str] = []
+    lower = cleaned.lower()
+    if metric_type == "ratio":
+        if "numerator" not in lower or "denominator" not in lower:
+            warnings.append("复合比率指标建议输出 numerator 和 denominator 两列，以便加权上卷汇总")
+    else:
+        if "metric_value" not in lower:
+            warnings.append("汇总指标建议将主指标列命名为 AS metric_value，便于预览与问数统一识别")
+    if not re.search(r"\bas\s+dt\b|\bdt\b", lower):
+        warnings.append("建议输出时间列 AS dt（如日 yyyy-MM-dd / 月 yyyy-MM / 年 yyyy）")
+    return cleaned, warnings
+
+
+def _resolve_sql_engine(payload: dict) -> tuple[str, dict | None, str]:
+    """解析 SQL 执行目标：(engine, source_dict_or_none, database_name)。"""
+    freshness = (payload.get("freshness") or "realtime").strip().lower()
+    if freshness == "offline":
+        sid = payload.get("source_id")
+        if not sid:
+            raise ValueError("请先在上方选择离线数据源（Hive / MySQL）")
+        src = source_service.get_source(int(sid), with_secret=True)
+        if not src:
+            raise ValueError(f"数据源 #{sid} 不存在")
+        eng = (payload.get("engine") or src.get("engine") or "hive").strip().lower()
+        if eng not in ("hive", "mysql"):
+            eng = "mysql" if (src.get("engine") or "").lower() in ("mysql", "mariadb") else "hive"
+        db = (payload.get("database_name") or src.get("database_name") or ("default" if eng == "hive" else "")).strip()
+        return eng, src, db
+    return "doris", None, (payload.get("database_name") or "").strip()
+
+
+def validate_metric_sql(payload: dict) -> dict:
+    """语法与执行计划校验（静态规范 + 引擎 EXPLAIN）。"""
+    import time
+    import pymysql
+
+    t0 = time.time()
+    cleaned, warnings = _static_check_metric_sql(
+        payload.get("view_sql") or "",
+        metric_type=(payload.get("metric_type") or "atomic").strip(),
+    )
+    eng, src, db = _resolve_sql_engine(payload)
+    plan_lines: list[str] = []
+
+    if eng == "doris":
+        conn = doris_service._conn(timeout=10)
+        try:
+            with conn.cursor() as cur:
+                cur.execute(f"EXPLAIN {cleaned}")
+                rows = cur.fetchall() or []
+                for r in rows[:12]:
+                    plan_lines.append(" ".join(str(v) for v in (r.values() if isinstance(r, dict) else r)))
+        finally:
+            conn.close()
+    elif eng == "mysql":
+        conn = pymysql.connect(
+            host=src["host"], port=int(src.get("port") or 3306),
+            user=src.get("username") or "root", password=src.get("password") or "",
+            database=db or None, charset="utf8mb4", connect_timeout=10,
+            cursorclass=pymysql.cursors.DictCursor,
+        )
+        try:
+            with conn.cursor() as cur:
+                cur.execute(f"EXPLAIN {cleaned}")
+                rows = cur.fetchall() or []
+                for r in rows[:10]:
+                    plan_lines.append(f"table={r.get('table')} type={r.get('type')} rows={r.get('rows')}")
+        finally:
+            conn.close()
+    else:
+        from pyhive import hive as pyhive_mod
+        conn = pyhive_mod.connect(
+            host=src["host"], port=int(src.get("port") or 10000),
+            username=src.get("username") or "hive", auth="NONE",
+        )
+        try:
+            cur = conn.cursor()
+            if db:
+                cur.execute(f"USE `{db}`")
+            cur.execute(f"EXPLAIN {cleaned}")
+            rows = cur.fetchall() or []
+            for r in rows[:12]:
+                plan_lines.append(str(r[0]) if r else "")
+        finally:
+            conn.close()
+
+    return {
+        "ok": True,
+        "engine": eng,
+        "database_name": db,
+        "elapsed_ms": int((time.time() - t0) * 1000),
+        "warnings": warnings,
+        "plan_preview": plan_lines,
+        "message": f"{eng.upper()} EXPLAIN 语法与表字段校验通过",
+    }
+
+
+def dry_run_metric_sql(payload: dict) -> dict:
+    """直接试跑指标 SELECT SQL（无需先保存或发布），返回前 N 行结果。"""
+    import time
+    import pymysql
+
+    t0 = time.time()
+    cleaned, warnings = _static_check_metric_sql(
+        payload.get("view_sql") or "",
+        metric_type=(payload.get("metric_type") or "atomic").strip(),
+    )
+    eng, src, db = _resolve_sql_engine(payload)
+    try:
+        limit = max(1, min(50, int(payload.get("limit") or 10)))
+    except Exception:
+        limit = 10
+
+    wrapped_sql = f"SELECT * FROM (\n{cleaned}\n) t_metric_dry_run LIMIT {limit}"
+    columns: list[str] = []
+    sample_rows: list[dict] = []
+
+    if eng == "doris":
+        conn = doris_service._conn(timeout=20)
+        try:
+            with conn.cursor() as cur:
+                cur.execute(wrapped_sql)
+                rows = cur.fetchall() or []
+                if cur.description:
+                    columns = [c[0] for c in cur.description]
+                sample_rows = [doris_service._safe_row(r) for r in rows]
+        finally:
+            conn.close()
+    elif eng == "mysql":
+        conn = pymysql.connect(
+            host=src["host"], port=int(src.get("port") or 3306),
+            user=src.get("username") or "root", password=src.get("password") or "",
+            database=db or None, charset="utf8mb4", connect_timeout=15,
+            cursorclass=pymysql.cursors.DictCursor,
+        )
+        try:
+            with conn.cursor() as cur:
+                cur.execute(wrapped_sql)
+                rows = cur.fetchall() or []
+                if cur.description:
+                    columns = [c[0] for c in cur.description]
+                sample_rows = [doris_service._safe_row(r) for r in rows]
+        finally:
+            conn.close()
+    else:
+        from pyhive import hive as pyhive_mod
+        conn = pyhive_mod.connect(
+            host=src["host"], port=int(src.get("port") or 10000),
+            username=src.get("username") or "hive", auth="NONE",
+        )
+        try:
+            cur = conn.cursor()
+            if db:
+                cur.execute(f"USE `{db}`")
+            cur.execute(wrapped_sql)
+            columns = [c[0].split(".")[-1] for c in (cur.description or [])]
+            sample_rows = [doris_service._safe_row(dict(zip(columns, row))) for row in (cur.fetchall() or [])]
+        finally:
+            conn.close()
+
+    return {
+        "ok": True,
+        "engine": eng,
+        "database_name": db,
+        "elapsed_ms": int((time.time() - t0) * 1000),
+        "columns": columns,
+        "rows": sample_rows,
+        "row_count": len(sample_rows),
+        "warnings": warnings,
     }
 
 

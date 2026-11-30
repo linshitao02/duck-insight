@@ -45,6 +45,20 @@ def source_columns():
         return fail(f"读取字段失败: {e}")
 
 
+@offline_sync_bp.route("/target/columns", methods=["GET"])
+@login_required
+def target_columns():
+    target_type = (request.args.get("target_type") or "hive").lower()
+    db = request.args.get("database") or ""
+    table = request.args.get("table") or ""
+    if not table:
+        return ok({"exists": False, "columns": []})
+    try:
+        return ok(offline_sync_service.get_target_columns(target_type, db, table))
+    except Exception as e:
+        return fail(f"读取目标表结构失败: {e}")
+
+
 @offline_sync_bp.route("/type-options", methods=["GET"])
 @login_required
 def type_options():

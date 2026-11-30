@@ -9,6 +9,8 @@ from decimal import Decimal
 
 import pymysql
 
+from utils.db import execute, query
+
 DORIS_HOST = os.environ.get("DORIS_HOST", "192.168.139.10")
 DORIS_PORT = int(os.environ.get("DORIS_PORT", "9030"))
 DORIS_USER = os.environ.get("DORIS_USER", "root")
@@ -233,8 +235,34 @@ def preview_table(table_name, limit=20):
         conn.close()
 
 
+def _rl_category_map():
+    try:
+        rows = query("SELECT job_name, category FROM doris_routine_load_meta")
+        return {r["job_name"]: (r.get("category") or "").strip() for r in (rows or [])}
+    except Exception:
+        return {}
+
+
+def set_routine_load_category(job_name, category):
+    jname = _check_ident(job_name, "入库作业名")
+    cat = (category or "").strip()[:64]
+    exists = query("SELECT job_name FROM doris_routine_load_meta WHERE job_name=%s", (jname,), one=True)
+    if exists:
+        execute(
+            "UPDATE doris_routine_load_meta SET category=%s, update_time=CURRENT_TIMESTAMP WHERE job_name=%s",
+            (cat, jname),
+        )
+    else:
+        execute(
+            "INSERT INTO doris_routine_load_meta (job_name, category) VALUES (%s, %s)",
+            (jname, cat),
+        )
+    return {"job_name": jname, "category": cat}
+
+
 def list_routine_loads():
     """查询目标库下所有 Doris Routine Load 入库作业。"""
+    cat_map = _rl_category_map()
     conn = _conn(timeout=5)
     try:
         with conn.cursor() as cur:
@@ -246,9 +274,11 @@ def list_routine_loads():
                 stat = _parse_json_safe(r.get("Statistic"))
                 progress = _parse_json_safe(r.get("Progress"))
                 job_props = _parse_json_safe(r.get("JobProperties"))
+                jname = r.get("Name")
                 items.append({
                     "id": r.get("Id"),
-                    "name": r.get("Name"),
+                    "name": jname,
+                    "category": cat_map.get(jname, ""),
                     "create_time": _safe_val(r.get("CreateTime")),
                     "pause_time": _safe_val(r.get("PauseTime")),
                     "end_time": _safe_val(r.get("EndTime")),
@@ -337,7 +367,13 @@ FROM KAFKA
     "property.group.id" = "doris_rl_{job_name}"
 )"""
             cur.execute(ddl)
-            return {"job_name": job_name, "table_name": table_name, "topic": topic, "ddl": ddl}
+            category = (body.get("category") or "").strip()[:64]
+            if category:
+                try:
+                    set_routine_load_category(job_name, category)
+                except Exception:
+                    pass
+            return {"job_name": job_name, "table_name": table_name, "topic": topic, "category": category, "ddl": ddl}
     finally:
         conn.close()
 

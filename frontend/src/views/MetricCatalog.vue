@@ -48,11 +48,16 @@
               <el-radio-button label="realtime">实时 (Doris)</el-radio-button>
               <el-radio-button label="offline">离线 (Hive/MySQL)</el-radio-button>
             </el-radio-group>
-            <el-radio-group v-model="domainFilter" size="small">
-              <el-radio-button label="">全部域</el-radio-button>
-              <el-radio-button label="电商交易">电商交易</el-radio-button>
-              <el-radio-button label="售后风控">售后风控</el-radio-button>
-            </el-radio-group>
+            <el-select
+              v-model="domainFilter"
+              clearable
+              filterable
+              size="small"
+              placeholder="全部业务域"
+              style="width: 150px"
+            >
+              <el-option v-for="d in domainOptions" :key="d" :label="d" :value="d" />
+            </el-select>
           </div>
           <el-table :data="filteredMetrics" stripe border size="small">
             <el-table-column label="指标" min-width="175">
@@ -77,11 +82,18 @@
                 </div>
               </template>
             </el-table-column>
-            <el-table-column label="退款口径" width="140">
+            <el-table-column label="口径标签" min-width="180">
               <template #default="{ row }">
-                <el-tag :type="refundTagType(row.includes_refund)" size="small" effect="light">
-                  {{ row.refund_label || row.includes_refund }}
+                <el-tag
+                  v-for="t in (row.caliber_tags || [])"
+                  :key="t"
+                  size="small"
+                  effect="light"
+                  class="caliber-tag"
+                >
+                  {{ t }}
                 </el-tag>
+                <span v-if="!(row.caliber_tags || []).length" class="muted-text">未设置</span>
               </template>
             </el-table-column>
             <el-table-column prop="formula_note" label="标准口径原文（问数必引）" min-width="250" show-overflow-tooltip />
@@ -414,7 +426,7 @@
     </el-drawer>
 
     <!-- 编辑指标弹窗 -->
-    <el-dialog v-model="metricDlg.visible" :title="metricDlg.id ? '编辑指标口径' : '新建指标口径'" width="720px" destroy-on-close>
+    <el-dialog v-model="metricDlg.visible" :title="metricDlg.id ? '编辑指标口径' : '新建指标口径'" width="820px" top="4vh" destroy-on-close>
       <el-form :model="metricDlg.form" label-width="110px" size="small">
         <el-row :gutter="12">
           <el-col :span="12">
@@ -475,7 +487,15 @@
         <el-row :gutter="12">
           <el-col :span="8">
             <el-form-item label="业务域">
-              <el-input v-model="metricDlg.form.domain" />
+              <el-select
+                v-model="metricDlg.form.domain"
+                filterable
+                clearable
+                placeholder="请选择业务域"
+                style="width: 100%"
+              >
+                <el-option v-for="d in metricFormDomainOptions" :key="d" :label="d" :value="d" />
+              </el-select>
             </el-form-item>
           </el-col>
           <el-col :span="8">
@@ -493,19 +513,21 @@
           </el-col>
         </el-row>
         <el-row :gutter="12">
-          <el-col :span="12">
-            <el-form-item label="退款口径">
-              <el-select v-model="metricDlg.form.includes_refund" style="width: 100%">
-                <el-option label="已扣除退款 (net)" value="net" />
-                <el-option label="含已退款原额 (include)" value="include" />
-                <el-option label="仅退款相关 (only_refund)" value="only_refund" />
-                <el-option label="不含退款 (exclude)" value="exclude" />
+          <el-col :span="24">
+            <el-form-item label="口径标签">
+              <el-select
+                v-model="metricDlg.form.caliber_tags"
+                multiple
+                filterable
+                allow-create
+                default-first-option
+                clearable
+                placeholder="可多选，也可输入自定义标签，如 已扣除退款、含税"
+                style="width: 100%"
+              >
+                <el-option v-for="t in caliberOptions" :key="t" :label="t" :value="t" />
               </el-select>
-            </el-form-item>
-          </el-col>
-          <el-col :span="12">
-            <el-form-item label="退款口径标签">
-              <el-input v-model="metricDlg.form.refund_label" placeholder="如 已扣除退款" />
+              <div class="form-tip">按业务域给出常用预设（当前：{{ metricDlg.form.domain || '未填业务域' }}），标签用于问数展示与口径提示，不参与 SQL 生成。</div>
             </el-form-item>
           </el-col>
         </el-row>
@@ -516,7 +538,76 @@
           <el-input v-model="metricDlg.form.formula_note" type="textarea" :rows="3" placeholder="问数回答与指标文档将引用该口径说明" />
         </el-form-item>
         <el-form-item label="指标 SELECT SQL" required>
-          <el-input v-model="metricDlg.form.view_sql" type="textarea" :rows="5" class="mono-input" />
+          <div class="sql-editor-box">
+            <div class="sql-editor-bar">
+              <div class="sql-bar-left">
+                <span class="sql-engine-pill">{{ sqlEngineLabel }}</span>
+                <span v-if="metricDlg.form.database_name" class="sql-db-pill">{{ metricDlg.form.database_name }}</span>
+                <span class="sql-lines-pill">{{ sqlLineCount }} 行</span>
+              </div>
+              <div class="sql-bar-actions">
+                <el-button size="small" plain :loading="sqlCheck.loading" @click="onValidateMetricSql">语法校验</el-button>
+                <el-button size="small" type="primary" :loading="sqlDryRun.loading" @click="onDryRunMetricSql">试跑 (前10行)</el-button>
+                <el-button size="small" text class="sql-copy-btn" @click="onCopyMetricSql">复制</el-button>
+              </div>
+            </div>
+            <div class="sql-editor-body">
+              <div class="sql-gutter" aria-hidden="true">
+                <div v-for="n in sqlLineCount" :key="n">{{ n }}</div>
+              </div>
+              <textarea
+                v-model="metricDlg.form.view_sql"
+                class="sql-textarea"
+                spellcheck="false"
+                placeholder="请输入只读 SELECT / WITH 查询，建议输出时间列 AS dt 与主指标列 AS metric_value"
+                @keydown="onSqlKeydown"
+              />
+            </div>
+          </div>
+
+          <div v-if="sqlCheck.status" :class="['sql-feedback', sqlCheck.status === 'ok' ? 'is-ok' : 'is-err']">
+            <div class="fb-head">
+              <strong>{{ sqlCheck.status === 'ok' ? '✓ 校验通过' : '✕ 校验未通过' }}</strong>
+              <span>{{ sqlCheck.message }}</span>
+              <span v-if="sqlCheck.elapsedMs != null" class="fb-time">{{ sqlCheck.elapsedMs }} ms</span>
+            </div>
+            <ul v-if="sqlCheck.warnings.length" class="fb-warns">
+              <li v-for="(w, i) in sqlCheck.warnings" :key="i">规范提示：{{ w }}</li>
+            </ul>
+          </div>
+
+          <div v-if="sqlDryRun.error" class="sql-feedback is-err">
+            <div class="fb-head">
+              <strong>✕ 试跑失败</strong>
+              <span>{{ sqlDryRun.error }}</span>
+            </div>
+          </div>
+
+          <div v-if="sqlDryRun.rows.length || sqlDryRun.ran" class="sql-dryrun-box">
+            <div class="dryrun-head">
+              <span>试跑结果：返回 <b>{{ sqlDryRun.rowCount }}</b> 行 · <b>{{ sqlDryRun.columns.length }}</b> 列（{{ sqlDryRun.elapsedMs }} ms）</span>
+              <el-button link size="small" @click="resetSqlPanels">收起</el-button>
+            </div>
+            <el-table
+              v-if="sqlDryRun.columns.length"
+              :data="sqlDryRun.rows"
+              border
+              stripe
+              size="small"
+              max-height="210"
+              style="width: 100%"
+            >
+              <el-table-column
+                v-for="col in sqlDryRun.columns"
+                :key="col"
+                :prop="col"
+                :label="col"
+                min-width="110"
+                show-overflow-tooltip
+              />
+            </el-table>
+            <div v-else class="dryrun-empty">查询成功，但返回 0 行数据。</div>
+          </div>
         </el-form-item>
       </el-form>
       <template #footer>
@@ -670,9 +761,11 @@
 <script setup>
 import { computed, onMounted, reactive, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
+import { useDomainOptions } from '@/utils/domainStore'
 import { useUserStore } from '@/stores/user'
 import {
   listMetrics, saveMetric, deleteMetric, publishMetric, publishAllMetrics, previewMetric,
+  validateMetricSql, dryRunMetricSql,
   listMetricTerms, saveMetricTerm, deleteMetricTerm,
   listMetricExamples, saveMetricExample, deleteMetricExample,
   listAskPolicies, saveAskPolicy, deleteAskPolicy,
@@ -713,9 +806,15 @@ const tableDlg = reactive({
   },
 })
 
+const { domainList, domainNames, ensureDomains, mergeWithExisting } = useDomainOptions()
 const metricKw = ref('')
 const freshnessFilter = ref('')
 const domainFilter = ref('')
+const domainOptions = computed(() => mergeWithExisting(metrics.value.map(m => m.domain)))
+const metricFormDomainOptions = computed(() => {
+  const cur = (metricDlg.form.domain || '').trim()
+  return cur && !domainNames.value.includes(cur) ? [cur, ...domainNames.value] : domainNames.value
+})
 const publishingAll = ref(false)
 const publishingCode = ref('')
 const allDataSources = ref([])
@@ -739,9 +838,19 @@ const filteredMetrics = computed(() => {
 })
 
 const splitWords = (s) => (s || '').split(',').map(x => x.trim()).filter(Boolean)
-const refundTagType = (v) => ({ net: 'success', include: 'warning', only_refund: 'danger' }[v] || 'info')
+// 口径标签预设：优先从系统管理「业务域管理」配置的 caliber_presets 读取，同时合并其它域常用项
+const caliberOptions = computed(() => {
+  const domain = (metricDlg.form.domain || '').trim()
+  const matched = domainList.value.find(d => d.name === domain)
+  const preset = matched?.caliber_presets || []
+  const others = domainList.value
+    .filter(d => d.name !== domain)
+    .flatMap(d => d.caliber_presets || [])
+  return [...new Set([...preset, ...others, ...(metricDlg.form.caliber_tags || [])])]
+})
 
 const loadAll = async () => {
+  ensureDomains()
   const [mRes, tRes, eRes, pRes, wlRes, dsRes] = await Promise.all([
     listMetrics(),
     listMetricTerms(),
@@ -848,7 +957,9 @@ const openPreview = async (row) => {
     const res = await previewMetric(row.code)
     preview.data = res.data
   } catch (e) {
-    ElMessage.error('预览失败，请先发布该指标视图到 Doris')
+    const where = row.freshness === 'offline' ? `${(row.engine || 'hive').toUpperCase()} 的 ${row.database_name || ''}.${row.view_name}` : `Doris 视图 ${row.view_name}`
+    const hint = row.publish_status === 'published' ? '' : '（该指标尚未发布，请先点击「发布」）'
+    ElMessage.error({ message: `预览失败：${where} 不存在或查询出错${hint}。${e?.message ? ' ' + e.message : ''}`, duration: 6000 })
   } finally {
     preview.loading = false
   }
@@ -896,6 +1007,7 @@ const onMetricSourceChange = async (sid) => {
   }
 }
 const openMetricDialog = async (row = null) => {
+  resetSqlPanels()
   metricDlg.id = row?.id || null
   metricDlg.form = row
     ? {
@@ -907,7 +1019,7 @@ const openMetricDialog = async (row = null) => {
       }
     : {
         code: '', name: '', domain: '电商交易', metric_type: 'atomic', unit: '元',
-        includes_refund: 'net', refund_label: '已扣除退款', view_name: 'ads_metric_',
+        caliber_tags: ['已扣除退款'], view_name: 'ads_metric_',
         freshness: 'realtime', engine: 'doris', source_id: null, database_name: 'dw_ecommerce',
         materialize_type: 'view', schedule_cycle: 'realtime',
         formula_note: '',
@@ -921,6 +1033,103 @@ const submitMetric = async () => {
   ElMessage.success('已保存指标')
   metricDlg.visible = false
   await loadAll()
+}
+
+const sqlCheck = reactive({ loading: false, status: '', message: '', elapsedMs: null, warnings: [] })
+const sqlDryRun = reactive({ loading: false, ran: false, error: '', columns: [], rows: [], rowCount: 0, elapsedMs: 0 })
+const resetSqlPanels = () => {
+  sqlCheck.status = ''
+  sqlCheck.message = ''
+  sqlCheck.elapsedMs = null
+  sqlCheck.warnings = []
+  sqlDryRun.ran = false
+  sqlDryRun.error = ''
+  sqlDryRun.columns = []
+  sqlDryRun.rows = []
+  sqlDryRun.rowCount = 0
+  sqlDryRun.elapsedMs = 0
+}
+const sqlEngineLabel = computed(() => {
+  if (metricDlg.form.freshness === 'offline') {
+    return `${(metricDlg.form.engine || 'hive').toUpperCase()} SQL`
+  }
+  return 'DORIS SQL'
+})
+const sqlLineCount = computed(() => Math.max(6, ((metricDlg.form.view_sql || '').split('\n').length)))
+const buildSqlPayload = () => ({
+  freshness: metricDlg.form.freshness || 'realtime',
+  engine: metricDlg.form.engine || 'doris',
+  source_id: metricDlg.form.source_id || null,
+  database_name: metricDlg.form.database_name || '',
+  metric_type: metricDlg.form.metric_type || 'atomic',
+  view_sql: metricDlg.form.view_sql || '',
+  limit: 10,
+})
+const onValidateMetricSql = async () => {
+  sqlCheck.loading = true
+  sqlCheck.status = ''
+  sqlCheck.warnings = []
+  try {
+    const res = await validateMetricSql(buildSqlPayload())
+    const d = res?.data || {}
+    sqlCheck.status = 'ok'
+    sqlCheck.message = d.message || '语法校验通过'
+    sqlCheck.elapsedMs = d.elapsed_ms ?? null
+    sqlCheck.warnings = d.warnings || []
+  } catch (e) {
+    sqlCheck.status = 'err'
+    sqlCheck.message = e?.message || '语法校验失败'
+    sqlCheck.elapsedMs = null
+  } finally {
+    sqlCheck.loading = false
+  }
+}
+const onDryRunMetricSql = async () => {
+  sqlDryRun.loading = true
+  sqlDryRun.error = ''
+  try {
+    const res = await dryRunMetricSql(buildSqlPayload())
+    const d = res?.data || {}
+    sqlDryRun.ran = true
+    sqlDryRun.columns = d.columns || []
+    sqlDryRun.rows = d.rows || []
+    sqlDryRun.rowCount = d.row_count ?? sqlDryRun.rows.length
+    sqlDryRun.elapsedMs = d.elapsed_ms ?? 0
+    if (d.warnings?.length && !sqlCheck.status) {
+      sqlCheck.status = 'ok'
+      sqlCheck.message = `${(d.engine || '').toUpperCase()} 试跑通过`
+      sqlCheck.elapsedMs = d.elapsed_ms ?? null
+      sqlCheck.warnings = d.warnings
+    }
+  } catch (e) {
+    sqlDryRun.ran = false
+    sqlDryRun.rows = []
+    sqlDryRun.columns = []
+    sqlDryRun.error = e?.message || '试跑失败'
+  } finally {
+    sqlDryRun.loading = false
+  }
+}
+const onCopyMetricSql = async () => {
+  try {
+    await navigator.clipboard.writeText(metricDlg.form.view_sql || '')
+    ElMessage.success('已复制 SQL')
+  } catch {
+    ElMessage.warning('复制失败，请手动选中复制')
+  }
+}
+const onSqlKeydown = (e) => {
+  if (e.key === 'Tab') {
+    e.preventDefault()
+    const el = e.target
+    const s = el.selectionStart
+    const end = el.selectionEnd
+    const val = metricDlg.form.view_sql || ''
+    metricDlg.form.view_sql = val.slice(0, s) + '  ' + val.slice(end)
+    requestAnimationFrame(() => {
+      el.selectionStart = el.selectionEnd = s + 2
+    })
+  }
 }
 const onDeleteMetric = async (row) => {
   await ElMessageBox.confirm(`确认删除指标「${row.name}」？`, '提示', { type: 'warning' })
@@ -1058,4 +1267,33 @@ onMounted(loadAll)
 .pk strong { font-size: 18px; color: #0f172a; }
 .muted { font-size: 13px; color: var(--muted); }
 .pub-time { font-size: 11px; color: #94a3b8; }
+.caliber-tag { margin: 2px 4px 2px 0; }
+.muted-text { font-size: 12px; color: #94a3b8; }
+.form-tip { margin-top: 4px; font-size: 12px; line-height: 1.5; color: var(--muted); }
+
+/* 深色指标 SQL 编辑器 */
+.sql-editor-box { width: 100%; border: 1px solid #1e293b; border-radius: 10px; overflow: hidden; background: #0f172a; box-shadow: 0 2px 8px rgba(15, 23, 42, 0.12); }
+.sql-editor-bar { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 7px 12px; background: #1e293b; border-bottom: 1px solid #334155; }
+.sql-bar-left { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.sql-engine-pill { font-size: 11px; font-weight: 600; color: #38bdf8; background: rgba(56, 189, 248, 0.14); border: 1px solid rgba(56, 189, 248, 0.35); border-radius: 4px; padding: 1px 7px; letter-spacing: 0.3px; }
+.sql-db-pill { font-size: 11px; color: #cbd5e1; background: rgba(148, 163, 184, 0.16); border-radius: 4px; padding: 1px 7px; font-family: ui-monospace, Consolas, monospace; }
+.sql-lines-pill { font-size: 11px; color: #94a3b8; }
+.sql-bar-actions { display: flex; align-items: center; gap: 6px; }
+.sql-copy-btn { color: #cbd5e1 !important; }
+.sql-copy-btn:hover { color: #fff !important; }
+.sql-editor-body { display: flex; align-items: stretch; max-height: 240px; overflow: auto; }
+.sql-gutter { flex: 0 0 38px; padding: 10px 8px 10px 0; text-align: right; font-family: ui-monospace, SFMono-Regular, Consolas, monospace; font-size: 12px; line-height: 1.65; color: #64748b; background: #0b1220; border-right: 1px solid #1e293b; user-select: none; }
+.sql-textarea { flex: 1; min-height: 132px; padding: 10px 12px; border: none; outline: none; resize: vertical; background: #0f172a; color: #e2e8f0; caret-color: #38bdf8; font-family: ui-monospace, SFMono-Regular, Consolas, monospace; font-size: 12.5px; line-height: 1.65; white-space: pre; overflow-x: auto; }
+.sql-textarea::placeholder { color: #64748b; }
+
+.sql-feedback { width: 100%; margin-top: 8px; padding: 8px 12px; border-radius: 8px; font-size: 12px; line-height: 1.5; }
+.sql-feedback.is-ok { background: #f0fdf4; border: 1px solid #bbf7d0; color: #166534; }
+.sql-feedback.is-err { background: #fef2f2; border: 1px solid #fecaca; color: #991b1b; }
+.fb-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.fb-time { margin-left: auto; font-size: 11px; opacity: 0.75; }
+.fb-warns { margin: 4px 0 0 18px; padding: 0; color: #92400e; }
+
+.sql-dryrun-box { width: 100%; margin-top: 8px; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; background: #fff; }
+.dryrun-head { display: flex; align-items: center; justify-content: space-between; padding: 6px 10px; background: #f8fafc; border-bottom: 1px solid var(--line); font-size: 12px; color: #334155; }
+.dryrun-empty { padding: 14px; text-align: center; font-size: 12px; color: #94a3b8; }
 </style>

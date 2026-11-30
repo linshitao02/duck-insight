@@ -83,11 +83,15 @@ services:
       SERVICE_NAME: hiveserver2
       SERVICE_OPTS: "-Xms256m -Xmx1g"
       HIVE_CUSTOM_CONF_DIR: /hive-custom-conf
+      # 将 HiveServer2 PID 文件放到 /tmp（tmpfs，容器每次启动都会清空）。
+      # 默认落在 /opt/hive/conf（容器可写层），异常退出后残留的 PID 文件会让
+      # hiveserver2.sh 误判“已在运行”，导致容器无限重启。
+      HIVESERVER2_PID_DIR: /tmp
       HADOOP_USER_NAME: hadoop
       TZ: Asia/Shanghai
     ports:
       - "0.0.0.0:10000:10000"
-    # /tmp 使用 tmpfs，避免容器重启后残留 HiveServer2 的 PID 文件导致启动失败
+    # /tmp 使用 tmpfs，配合 HIVESERVER2_PID_DIR=/tmp 确保重启后不残留 PID 文件
     tmpfs:
       - /tmp
     volumes:

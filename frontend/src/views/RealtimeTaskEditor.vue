@@ -56,8 +56,17 @@
           <span class="muted">（已转为脚本模式，修改后不再被向导覆盖；支持多表 EXECUTE STATEMENT SET）</span>
         </div>
         <div class="basic-inline">
-          <el-input v-model="form.name" placeholder="任务名称" style="width: 220px" />
-          <el-input v-model="form.description" placeholder="任务描述" style="width: 260px" />
+          <el-input v-model="form.name" placeholder="任务名称" style="width: 200px" />
+          <el-select
+            v-model="form.category"
+            filterable
+            clearable
+            placeholder="业务域/分类"
+            style="width: 150px"
+          >
+            <el-option v-for="c in categoryOptions" :key="c" :label="c" :value="c" />
+          </el-select>
+          <el-input v-model="form.description" placeholder="任务描述" style="width: 240px" />
         </div>
       </div>
       <div class="sql-editor-wrap">
@@ -86,6 +95,17 @@
         <el-form label-width="124px" class="w-form">
           <el-form-item label="任务名称" required>
             <el-input v-model="form.name" placeholder="例如：电商订单多表实时同步" style="max-width: 420px" />
+          </el-form-item>
+          <el-form-item label="业务域/分类">
+            <el-select
+              v-model="form.category"
+              filterable
+              clearable
+              placeholder="从系统业务域选择"
+              style="width: 320px"
+            >
+              <el-option v-for="c in categoryOptions" :key="c" :label="c" :value="c" />
+            </el-select>
           </el-form-item>
           <el-form-item label="任务描述">
             <el-input v-model="form.description" placeholder="可选，说明同步范围与用途" style="max-width: 420px" />
@@ -221,6 +241,7 @@
 import { computed, onMounted, reactive, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
+import { useDomainOptions } from '@/utils/domainStore'
 import {
   convertRealtimeScript,
   fetchRealtimeSourceSchema,
@@ -252,8 +273,15 @@ const databases = ref([])
 const availableTables = ref([])
 const selectedTableNames = ref([])
 
+const { domainNames, ensureDomains } = useDomainOptions()
+const categoryOptions = computed(() => {
+  const cur = (form.category || '').trim()
+  return cur && !domainNames.value.includes(cur) ? [cur, ...domainNames.value] : domainNames.value
+})
+
 const form = reactive({
   name: '',
+  category: '',
   description: '',
   mode: 'wizard',
   source_id: null,
@@ -477,6 +505,7 @@ async function loadDetail() {
 }
 
 onMounted(async () => {
+  ensureDomains()
   await loadSources()
   await loadDetail()
 })

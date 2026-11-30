@@ -66,6 +66,7 @@ def save_dag(payload: dict, user: dict | None = None, dag_id: int | None = None)
     obj = {
         "name": name,
         "description": (payload.get("description") or "").strip(),
+        "category": (payload.get("category") or "").strip()[:64],
         "nodes_json": dumps(nodes),
         "edges_json": dumps(edges),
         "schedule_cron": (payload.get("schedule_cron") or "").strip() or None,
@@ -192,3 +193,39 @@ def push_to_dolphinscheduler(dag_id: int) -> dict:
         (info["project_code"], info["process_code"], int(dag_id)),
     )
     return info
+
+
+def get_ds_state(dag_id: int) -> dict:
+    """查询指定 DAG 在 DolphinScheduler 中的实时运行/上线/定时状态。"""
+    dag = get_dag(dag_id)
+    if not dag:
+        raise ValueError("数据开发 DAG 不存在")
+    pcode = dag.get("ds_project_code")
+    wcode = dag.get("ds_process_code")
+    if not pcode or not wcode:
+        return {"synced": False, "exists": False, "is_running": False, "workflow_state": "NONE", "schedule_state": "NONE"}
+    state = dolphinscheduler_service.get_dag_ds_state(pcode, wcode)
+    return {"synced": True, **state}
+
+
+def offline_from_dolphinscheduler(dag_id: int, withdraw: bool = False) -> dict:
+    """停止 DolphinScheduler 运行中实例并下线；withdraw=True 时彻底撤回并切回本地调度。"""
+    dag = get_dag(dag_id)
+    if not dag:
+        raise ValueError("数据开发 DAG 不存在")
+    pcode = dag.get("ds_project_code")
+    wcode = dag.get("ds_process_code")
+    if not pcode or not wcode:
+        raise ValueError("当前 DAG 尚未推送到 DolphinScheduler")
+    res = dolphinscheduler_service.stop_and_offline_dag(pcode, wcode, withdraw=withdraw)
+    if withdraw:
+        execute(
+            "UPDATE data_dag SET scheduler_engine='local', ds_process_code=NULL, schedule_enabled=0 WHERE id=%s",
+            (int(dag_id),),
+        )
+    else:
+        execute(
+            "UPDATE data_dag SET schedule_enabled=0 WHERE id=%s",
+            (int(dag_id),),
+        )
+    return res

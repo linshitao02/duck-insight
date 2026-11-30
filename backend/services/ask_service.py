@@ -302,7 +302,7 @@ def _llm_parse_intent(
         return None
 
     metrics_desc = "\n".join(
-        f"- {m['code']} ({m['name']}): 单位={m['unit']}，退款口径={m.get('refund_label') or m.get('includes_refund')}，说明={m['formula_note']}"
+        f"- {m['code']} ({m['name']}): 单位={m['unit']}，口径标签={m.get('caliber_label') or m.get('refund_label') or ''}，说明={m['formula_note']}"
         for m in visible_metrics
     )
     terms_desc = "\n".join(
@@ -1269,7 +1269,7 @@ def _ask_core(question: str, user: dict | None, session_id: str | None = None) -
         if policy.get("all_metrics")
         else [m for m in published_metrics if m["code"] in allowed_codes]
     )
-    available_brief = [{"code": m["code"], "name": m["name"], "unit": m["unit"], "refund_label": m.get("refund_label")} for m in visible_metrics]
+    available_brief = [{"code": m["code"], "name": m["name"], "unit": m["unit"], "caliber_tags": m.get("caliber_tags") or []} for m in visible_metrics]
 
     if not published_metrics:
         reason = "暂无已发布指标：请管理员先在「指标口径」页面点击「一键发布至 Doris」创建指标视图。"
@@ -1493,8 +1493,8 @@ def _ask_core(question: str, user: dict | None, session_id: str | None = None) -
             "version": metric_obj["version"],
             "unit": metric_obj["unit"],
             "domain": metric_obj["domain"],
-            "includes_refund": metric_obj["includes_refund"],
-            "refund_label": metric_obj.get("refund_label") or "",
+            "caliber_tags": metric_obj.get("caliber_tags") or [],
+            "caliber_label": metric_obj.get("caliber_label") or "",
             "note": metric_obj["formula_note"],
             "view_name": metric_obj["view_name"],
             "owner": metric_obj.get("owner") or "数据中台",

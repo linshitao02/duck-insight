@@ -36,11 +36,26 @@
     </el-card>
 
     <el-card shadow="never" class="table-card">
-      <el-table :data="tasks" v-loading="loading" empty-text="还没有实时同步任务，点击右上角「新建同步任务」开始">
+      <div class="filter-bar">
+        <el-select v-model="filterCategory" size="small" clearable placeholder="按业务域/分类筛选" style="width:170px">
+          <el-option label="全部分类" value="" />
+          <el-option v-for="c in taskCategories" :key="c" :label="c" :value="c" />
+          <el-option label="未分类" value="__NONE__" />
+        </el-select>
+        <el-input v-model="filterKeyword" size="small" clearable placeholder="搜索任务名 / 来源库 / 描述..." style="width:240px" />
+        <span class="muted" style="margin-left:auto">共 {{ filteredTasks.length }} / {{ tasks.length }} 个任务</span>
+      </div>
+      <el-table :data="filteredTasks" v-loading="loading" empty-text="还没有实时同步任务，点击右上角「新建同步任务」开始">
         <el-table-column prop="name" label="任务名称" min-width="180">
           <template #default="{ row }">
             <el-link type="primary" @click="router.push(`/realtime/tasks/${row.id}`)">{{ row.name }}</el-link>
             <div class="muted" v-if="row.description">{{ row.description }}</div>
+          </template>
+        </el-table-column>
+        <el-table-column label="业务域/分类" width="120">
+          <template #default="{ row }">
+            <el-tag v-if="row.category" size="small" effect="plain">{{ row.category }}</el-tag>
+            <span v-else class="muted">未分类</span>
           </template>
         </el-table-column>
         <el-table-column label="开发模式" width="110">
@@ -95,9 +110,10 @@
 </template>
 
 <script setup>
-import { onMounted, ref } from 'vue'
+import { computed, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
+import { useDomainOptions } from '@/utils/domainStore'
 import {
   deleteRealtimeTask,
   getRealtimeOverview,
@@ -111,6 +127,20 @@ const router = useRouter()
 const loading = ref(false)
 const overview = ref({})
 const tasks = ref([])
+const { ensureDomains, mergeWithExisting } = useDomainOptions()
+const filterCategory = ref('')
+const filterKeyword = ref('')
+const taskCategories = computed(() => mergeWithExisting(tasks.value.map(t => t.category)))
+const filteredTasks = computed(() => {
+  const kw = filterKeyword.value.trim().toLowerCase()
+  return tasks.value.filter(t => {
+    const cat = (t.category || '').trim()
+    if (filterCategory.value === '__NONE__' && cat) return false
+    if (filterCategory.value && filterCategory.value !== '__NONE__' && cat !== filterCategory.value) return false
+    if (kw && !`${t.name || ''} ${cat} ${t.database_name || ''} ${t.description || ''}`.toLowerCase().includes(kw)) return false
+    return true
+  })
+})
 
 const statusLabel = (s) => ({
   draft: '草稿',
@@ -179,7 +209,10 @@ async function onDelete(row) {
   }
 }
 
-onMounted(loadAll)
+onMounted(() => {
+  ensureDomains()
+  loadAll()
+})
 </script>
 
 <style scoped>
@@ -193,6 +226,7 @@ onMounted(loadAll)
 .c-item { display: flex; flex-direction: column; gap: 4px; }
 .c-label { font-size: 12px; color: #64748b; }
 .table-card { border-radius: 10px; }
+.filter-bar { display: flex; align-items: center; gap: 8px; margin-bottom: 12px; flex-wrap: wrap; }
 .muted { font-size: 12px; color: #94a3b8; }
 code { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12px; color: #334155; }
 </style>

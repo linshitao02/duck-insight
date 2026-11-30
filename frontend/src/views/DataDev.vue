@@ -1,63 +1,127 @@
 <template>
   <div class="dev-page">
-    <div class="page-head">
-      <div>
-        <h2>数据开发任务</h2>
-        <p>
-          先创建开发大类并绑定数据源（MySQL / Hive / Doris），再在大类下通过目录树管理画布拖拽与 SQL 脚本任务，支持试跑预览、正式落表与 DAG 编排。
-        </p>
+    <!-- ==================== 视图 1：开发大类列表 ==================== -->
+    <template v-if="!activeWsId">
+      <div class="page-head">
+        <div>
+          <h2>数据开发</h2>
+          <p>
+            按业务域或计算引擎创建开发大类并绑定数据源，点击进入大类后即可开展画布拖拽与 SQL 脚本开发、试跑预览及正式落表。
+          </p>
+        </div>
+        <div class="head-ops">
+          <el-button type="primary" size="small" @click="openWsDialog()">+ 新建开发大类</el-button>
+        </div>
       </div>
-      <div class="head-ops">
-        <el-button size="small" @click="openWsDialog()">+ 新建开发大类</el-button>
-        <el-button size="small" :disabled="!activeWsId" @click="openFolderDialog(null)">+ 新建目录</el-button>
-        <el-button type="primary" size="small" :disabled="!activeWsId" @click="newTask('canvas', null)">+ 新建画布任务</el-button>
-        <el-button size="small" :disabled="!activeWsId" @click="newTask('sql', null)">+ 新建 SQL 脚本</el-button>
-      </div>
-    </div>
 
-    <div class="dev-shell">
-      <!-- 左侧：开发大类 + 二级目录与任务树（可独立滚动） -->
-      <aside class="left-sidebar">
-        <!-- 1. 开发大类列表 -->
-        <div class="ws-section">
-          <div class="sec-head">
-            <span>开发大类（{{ workspaces.length }}）</span>
-            <el-button link type="primary" size="small" @click="openWsDialog()">+ 大类</el-button>
-          </div>
-          <div class="ws-list">
-            <div v-if="!workspaces.length" class="muted">请先新建开发大类并绑定数据源</div>
-            <div
-              v-for="ws in workspaces"
-              :key="ws.id"
-              class="ws-item"
-              :class="{ active: activeWsId === ws.id }"
-              @click="selectWorkspace(ws)"
-            >
-              <div class="ws-top">
-                <el-tag size="small" :type="engineTag(ws.engine)" effect="dark">{{ (ws.engine || 'doris').toUpperCase() }}</el-tag>
-                <strong class="ws-name" :title="ws.name">{{ ws.name }}</strong>
-                <div class="ws-ops" @click.stop>
-                  <button class="mini-btn" title="编辑大类" @click="openWsDialog(ws)">✎</button>
-                  <button class="mini-btn danger" title="删除大类" @click="onDeleteWs(ws)">×</button>
-                </div>
-              </div>
-              <div class="ws-sub">
-                <span>{{ ws.source_name }} · {{ ws.database_name || '默认库' }}</span>
-                <span>{{ ws.task_count || 0 }} 任务</span>
-              </div>
+      <!-- 开发大类筛选栏 -->
+      <div class="filter-bar">
+        <el-input
+          v-model="wsFilter.keyword"
+          size="small"
+          clearable
+          placeholder="搜索开发大类名称 / 数据源 / 默认库..."
+          style="width:280px"
+        />
+        <el-select v-model="wsFilter.engine" size="small" clearable placeholder="全部引擎" style="width:130px">
+          <el-option label="全部引擎" value="" />
+          <el-option label="Hive" value="hive" />
+          <el-option label="MySQL" value="mysql" />
+          <el-option label="Doris" value="doris" />
+        </el-select>
+        <span class="filter-count">共 {{ filteredWorkspaces.length }} / {{ workspaces.length }} 个大类</span>
+      </div>
+
+      <div v-if="!filteredWorkspaces.length" class="ws-empty">
+        <div class="ws-empty-title">{{ workspaces.length ? '未找到匹配的开发大类' : '暂无开发大类' }}</div>
+        <div class="ws-empty-sub">
+          {{ workspaces.length ? '请尝试调整筛选条件或清空搜索关键词。' : '先新建一个开发大类并绑定数据源（如 Hive、MySQL、Doris 等），再进入开展数仓开发任务。' }}
+        </div>
+        <el-button v-if="!workspaces.length" type="primary" size="small" @click="openWsDialog()">+ 新建开发大类</el-button>
+      </div>
+
+      <div v-else class="ws-grid">
+        <div
+          v-for="ws in filteredWorkspaces"
+          :key="ws.id"
+          class="ws-card"
+          @click="selectWorkspace(ws)"
+        >
+          <div class="ws-card-head">
+            <el-tag size="small" :type="engineTag(ws.engine)" effect="dark">
+              {{ (ws.engine || 'SQL').toUpperCase() }}
+            </el-tag>
+            <strong class="ws-card-title" :title="ws.name">{{ ws.name }}</strong>
+            <div class="ws-ops" @click.stop>
+              <button class="mini-btn" title="编辑大类" @click="openWsDialog(ws)">✎</button>
+              <button class="mini-btn danger" title="删除大类" @click="onDeleteWs(ws)">×</button>
             </div>
           </div>
-        </div>
 
-        <!-- 2. 当前大类下的目录树 + 任务列表 -->
-        <div class="tree-section">
-          <div class="sec-head">
-            <span>{{ activeWs ? `${activeWs.name} · 目录与任务` : '目录与任务' }}</span>
-            <el-button v-if="activeWsId" link type="primary" size="small" @click="openFolderDialog(null)">+ 目录</el-button>
+          <div class="ws-card-desc">{{ ws.description || '多引擎数仓开发工作空间，支持目录分层、可视化编排与 SQL 开发。' }}</div>
+
+          <div class="ws-card-meta">
+            <span>数据源：{{ ws.source_name || '默认引擎' }}</span>
+            <span>默认库：{{ ws.database_name || '默认库' }}</span>
           </div>
-          <div class="tree-scroll">
-            <div v-if="!activeWsId" class="muted">请先在上方选择一个开发大类</div>
-            <template v-else>
+
+          <div class="ws-card-foot">
+            <span class="ws-stat">{{ ws.task_count || 0 }} 个开发任务</span>
+            <el-button type="primary" link size="small" @click.stop="selectWorkspace(ws)">进入开发 →</el-button>
+          </div>
+        </div>
+      </div>
+    </template>
+
+    <!-- ==================== 视图 2：大类内数仓开发工作台 ==================== -->
+    <template v-else>
+      <div class="page-head">
+        <div class="ws-crumb">
+          <el-button size="small" @click="backToWorkspaces">← 返回大类列表</el-button>
+          <div>
+            <div class="ws-crumb-title">
+              <h2>{{ activeWs?.name || '数仓开发' }}</h2>
+              <el-tag v-if="activeWs" size="small" :type="engineTag(activeWs.engine)" effect="dark">
+                {{ (activeWs.engine || 'SQL').toUpperCase() }}
+              </el-tag>
+              <span v-if="activeWs" class="ws-crumb-meta">
+                {{ activeWs.source_name }} · {{ activeWs.database_name || '默认库' }}
+              </span>
+            </div>
+            <p>
+              在当前开发大类下通过目录树管理画布拖拽与 SQL 脚本任务，支持试跑预览、正式落表与 DAG 编排。
+            </p>
+          </div>
+        </div>
+        <div class="head-ops">
+          <el-button size="small" @click="openFolderDialog(null)">+ 新建目录</el-button>
+          <el-button type="primary" size="small" @click="newTask('canvas', null)">+ 新建画布任务</el-button>
+          <el-button size="small" @click="newTask('sql', null)">+ 新建 SQL 脚本</el-button>
+        </div>
+      </div>
+
+      <div class="dev-shell">
+        <!-- 左侧：当前大类下的二级目录与任务树（独立滚动） -->
+        <aside class="left-sidebar">
+          <div class="tree-section full">
+            <div class="sec-head">
+              <span>目录与任务（{{ filteredTasks.length }}）</span>
+              <el-button link type="primary" size="small" @click="openFolderDialog(null)">+ 目录</el-button>
+            </div>
+            <div class="tree-filter">
+              <el-input
+                v-model="taskFilter.keyword"
+                size="small"
+                clearable
+                placeholder="搜索任务名 / 目标表..."
+              />
+              <el-select v-model="taskFilter.mode" size="small" style="width:92px">
+                <el-option label="全部" value="" />
+                <el-option label="画布" value="canvas" />
+                <el-option label="SQL" value="sql" />
+              </el-select>
+            </div>
+            <div class="tree-scroll">
               <!-- 递归目录节点（支持一级与二级目录） -->
               <template v-for="folder in rootFolders" :key="'f-' + folder.id">
                 <div class="folder-row" @click="toggleFolder(folder.id)">
@@ -130,17 +194,16 @@
               <div v-if="!folders.length && !tasks.length" class="muted" style="margin-top:8px">
                 当前大类暂无目录或任务，点击右上角新建
               </div>
-            </template>
+            </div>
           </div>
-        </div>
-      </aside>
+        </aside>
 
-      <!-- 右侧编辑器 -->
-      <section class="editor-panel">
-        <div class="editor-bar">
-          <el-tag v-if="activeWs" size="small" :type="engineTag(activeWs.engine)" effect="plain">
-            {{ (activeWs.engine || 'doris').toUpperCase() }} · {{ activeWs.database_name || '默认库' }}
-          </el-tag>
+        <!-- 右侧编辑器 -->
+        <section class="editor-panel">
+          <div class="editor-bar">
+            <el-tag v-if="activeWs" size="small" :type="engineTag(activeWs.engine)" effect="plain">
+              {{ (activeWs.engine || 'SQL').toUpperCase() }} · {{ activeWs.database_name || '默认库' }}
+            </el-tag>
           <el-input v-model="current.name" size="small" placeholder="任务名称（如：订单明细汇总）" style="width:190px" />
           <el-select v-model="current.folder_id" size="small" clearable placeholder="所属目录（根目录）" style="width:150px">
             <el-option :value="null" label="（大类根目录）" />
@@ -211,36 +274,57 @@
             >
               <svg class="edge-svg" width="3200" height="2400">
                 <defs>
-                  <marker id="dev-arrow" markerWidth="8" markerHeight="8" refX="7" refY="3" orient="auto">
-                    <path d="M0,0 L0,6 L8,3 z" fill="#64748b" />
+                  <marker id="dev-arrow" markerWidth="8" markerHeight="8" refX="7" refY="3.5" orient="auto">
+                    <path d="M0,0.5 L0,6.5 L7.5,3.5 z" fill="#475569" />
+                  </marker>
+                  <marker id="dev-arrow-draft" markerWidth="8" markerHeight="8" refX="7" refY="3.5" orient="auto">
+                    <path d="M0,0.5 L0,6.5 L7.5,3.5 z" fill="#2563eb" />
                   </marker>
                 </defs>
-                <g v-for="(e, idx) in current.canvas.edges" :key="idx" @click.stop="removeEdge(idx)" style="cursor:pointer">
-                  <line
-                    :x1="nodeCenter(e.source).x"
-                    :y1="nodeCenter(e.source).y"
-                    :x2="nodeCenter(e.target).x"
-                    :y2="nodeCenter(e.target).y"
-                    stroke="#64748b"
-                    stroke-width="2"
+                <g
+                  v-for="(e, idx) in current.canvas.edges"
+                  :key="`${e.source}-${e.target}-${idx}`"
+                  class="edge-group"
+                  @click.stop="removeEdge(idx)"
+                >
+                  <title>点击删除连线</title>
+                  <path :d="edgePath(e.source, e.target)" class="edge-hit" fill="none" />
+                  <path
+                    :d="edgePath(e.source, e.target)"
+                    class="edge-line"
+                    fill="none"
                     marker-end="url(#dev-arrow)"
                   />
                 </g>
+                <path
+                  v-if="dragLink.active"
+                  :d="bezierPath(dragLink.x1, dragLink.y1, dragLink.x2, dragLink.y2)"
+                  class="edge-draft"
+                  fill="none"
+                  marker-end="url(#dev-arrow-draft)"
+                />
               </svg>
 
               <div
                 v-for="n in current.canvas.nodes"
                 :key="n.id"
                 class="canvas-node"
-                :class="{ selected: selectedNode?.id === n.id, linking: linkFromId === n.id }"
+                :class="{
+                  selected: selectedNode?.id === n.id,
+                  linking: linkFromId === n.id || (dragLink.active && dragLink.sourceId === n.id),
+                  'link-target': dragLink.active && dragLink.sourceId !== n.id,
+                }"
                 :style="{ left: n.x + 'px', top: n.y + 'px', borderTopColor: opColor(n.type) }"
                 @mousedown.stop="startMoveNode($event, n)"
+                @mouseup.stop="finishDragLink(n)"
                 @click.stop="onNodeClick(n)"
               >
+                <div class="port port-in" title="拖到此处连为下游" @mouseup.stop="finishDragLink(n)" />
+                <div class="port port-out" title="按住拖拽连线到下游算子" @mousedown.stop="startDragLink($event, n)" />
                 <div class="cn-head">
                   <span class="cn-type">{{ opLabel(n.type) }}</span>
                   <div class="cn-ops">
-                    <button class="cn-btn" title="连线到下一节点" @click.stop="toggleLink(n.id)">连线</button>
+                    <button class="cn-btn" title="也可点击此按钮再点目标节点连线" @click.stop="toggleLink(n.id)">连线</button>
                     <button class="cn-btn danger" title="删除节点" @click.stop="removeNode(n.id)">×</button>
                   </div>
                 </div>
@@ -389,29 +473,77 @@
 
         <!-- 模式 2：SQL 脚本 -->
         <div v-else class="sql-workspace">
-          <div class="sql-head">
-            <span>SQL 开发脚本（引擎：{{ (activeWs?.engine || 'doris').toUpperCase() }}，支持多语句分号分隔）</span>
-            <div class="sql-tables-bar">
-              <span class="muted">当前库表：</span>
+          <div class="sql-toolbar">
+            <div class="sql-title">
+              <span class="sql-title-main">SQL 开发脚本</span>
+              <el-tag size="small" :type="engineTag(activeWs?.engine)" effect="dark">
+                {{ (activeWs?.engine || 'doris').toUpperCase() }}
+              </el-tag>
+              <span class="sql-hint">支持多语句，使用分号 ; 分隔</span>
+            </div>
+            <div class="sql-actions">
+              <span class="sql-stat">{{ sqlLineCount }} 行 · {{ (current.sql_text || '').length }} 字符</span>
+              <el-button size="small" type="primary" plain :loading="sqlChecking" @click="onCheckSql">语法检查</el-button>
+            </div>
+          </div>
+
+          <div class="sql-tables">
+            <span class="sql-tables-label">当前库表</span>
+            <div class="sql-tables-list">
               <el-tag
                 v-for="t in engineTables.slice(0, 12)"
                 :key="t.table_name"
+                class="tbl-chip"
                 size="small"
                 effect="plain"
-                style="cursor:pointer"
+                :title="`点击插入表名：${t.table_name}`"
                 @click="insertTableName(t.table_name)"
               >
                 {{ t.table_name }}
               </el-tag>
+              <span v-if="engineTables.length > 12" class="muted">+{{ engineTables.length - 12 }} 张表</span>
+              <span v-if="!engineTables.length" class="muted">当前大类下暂无可用表</span>
             </div>
           </div>
-          <el-input
-            v-model="current.sql_text"
-            type="textarea"
-            :rows="15"
-            class="mono-input"
-            placeholder="编写 SELECT 或 CREATE TABLE ... AS SELECT 语句..."
-          />
+
+          <div class="sql-editor-wrap">
+            <SqlEditor
+              v-model="current.sql_text"
+              :dialect="activeWs?.engine || 'hive'"
+              :tables="engineTables.map(t => t.table_name)"
+              :server-diagnostics="sqlDiags"
+              placeholder="编写 SELECT 或 CREATE TABLE ... AS SELECT 语句，多条语句用分号 ; 分隔"
+              height="420px"
+            />
+          </div>
+
+          <div v-if="sqlCheckResult" class="sql-check" :class="sqlCheckResult.ok ? 'ok' : 'fail'">
+            <div class="sql-check-head">
+              <el-tag size="small" :type="sqlCheckResult.ok ? 'success' : 'danger'" effect="dark">
+                {{ sqlCheckResult.ok ? '通过' : '有错误' }}
+              </el-tag>
+              <span>{{ sqlCheckResult.message }}</span>
+              <span class="muted">（引擎：{{ (sqlCheckResult.engine || '').toUpperCase() }}）</span>
+            </div>
+            <ul v-if="sqlCheckResult.errors?.length" class="sql-check-list">
+              <li v-for="(e, i) in sqlCheckResult.errors" :key="'e' + i" class="err">
+                <span class="ln">第 {{ e.line }} 行</span>
+                <span class="msg">{{ e.message }}</span>
+              </li>
+            </ul>
+            <ul v-if="sqlCheckResult.deferred?.length" class="sql-check-list">
+              <li v-for="(d, i) in sqlCheckResult.deferred" :key="'d' + i" class="warn">
+                <span class="ln">第 {{ d.line }} 行</span>
+                <span class="msg">{{ d.reason }}</span>
+              </li>
+            </ul>
+            <ul v-if="sqlCheckResult.skipped?.length" class="sql-check-list">
+              <li v-for="(s, i) in sqlCheckResult.skipped" :key="'s' + i" class="skip">
+                <span class="ln">第 {{ s.line }} 行</span>
+                <span class="msg">{{ s.reason }}</span>
+              </li>
+            </ul>
+          </div>
         </div>
 
         <!-- 编译 SQL 预览 & 执行结果 -->
@@ -431,16 +563,17 @@
         </div>
       </section>
     </div>
+    </template>
 
     <!-- 弹窗：新建 / 编辑开发大类 -->
     <el-dialog v-model="wsDlg.visible" :title="wsDlg.id ? '编辑开发大类' : '新建开发大类'" width="480px" destroy-on-close>
       <el-form :model="wsDlg.form" label-width="96px" size="small">
         <el-form-item label="大类名称" required>
-          <el-input v-model="wsDlg.form.name" placeholder="如：Hive 离线数仓 / MySQL 业务分析" />
+          <el-input v-model="wsDlg.form.name" placeholder="如：离线数仓开发 / 实时数仓开发 / 业务分析" />
         </el-form-item>
         <el-form-item label="绑定数据源" required>
           <el-select v-model="wsDlg.form.source_id" style="width:100%" placeholder="选择数据源" @change="onWsSourceChange">
-            <el-option :value="null" label="内置 Apache Doris (doris)" />
+            <el-option :value="null" label="内置默认分析引擎 (Doris)" />
             <el-option
               v-for="s in devSources"
               :key="s.id"
@@ -491,14 +624,15 @@
 </template>
 
 <script setup>
-import { computed, onMounted, reactive, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
+import SqlEditor from '@/components/SqlEditor.vue'
 import {
   listDataSources,
   listDevWorkspaces, saveDevWorkspace, deleteDevWorkspace,
   listDevFolders, saveDevFolder, deleteDevFolder,
   listDevDatabases, listDevTables, getDevTableColumns,
-  compileDevCanvas, listDevTasks, saveDevTask, deleteDevTask, runDevTask,
+  compileDevCanvas, listDevTasks, saveDevTask, deleteDevTask, runDevTask, checkDevSql,
 } from '@/api'
 
 // 9 大常用 ETL 算子（对齐 Taier / DataWorks）
@@ -536,8 +670,35 @@ const tableCols = ref([])
 
 const rootFolders = computed(() => folders.value.filter(f => !f.parent_id))
 const childFoldersOf = (pid) => folders.value.filter(f => f.parent_id === pid)
-const tasksInFolder = (fid) => tasks.value.filter(t => t.folder_id === fid)
-const rootTasks = computed(() => tasks.value.filter(t => !t.folder_id))
+const wsFilter = reactive({ keyword: '', engine: '' })
+const taskFilter = reactive({ keyword: '', mode: '' })
+
+const filteredWorkspaces = computed(() => {
+  const kw = wsFilter.keyword.trim().toLowerCase()
+  return workspaces.value.filter(ws => {
+    if (wsFilter.engine && (ws.engine || '').toLowerCase() !== wsFilter.engine) return false
+    if (kw) {
+      const hay = `${ws.name || ''} ${ws.source_name || ''} ${ws.database_name || ''} ${ws.description || ''}`.toLowerCase()
+      if (!hay.includes(kw)) return false
+    }
+    return true
+  })
+})
+
+const filteredTasks = computed(() => {
+  const kw = taskFilter.keyword.trim().toLowerCase()
+  return tasks.value.filter(t => {
+    if (taskFilter.mode && (t.edit_mode || 'canvas') !== taskFilter.mode) return false
+    if (kw) {
+      const hay = `${t.name || ''} ${t.target_table || ''}`.toLowerCase()
+      if (!hay.includes(kw)) return false
+    }
+    return true
+  })
+})
+
+const tasksInFolder = (fid) => filteredTasks.value.filter(t => t.folder_id === fid)
+const rootTasks = computed(() => filteredTasks.value.filter(t => !t.folder_id))
 const flatFolderOptions = computed(() => {
   const out = []
   for (const rf of rootFolders.value) {
@@ -556,6 +717,7 @@ const resTab = ref('run')
 const isDragOver = ref(false)
 const selectedNode = ref(null)
 const linkFromId = ref(null)
+const dragLink = reactive({ active: false, sourceId: null, x1: 0, y1: 0, x2: 0, y2: 0 })
 const canvasRef = ref(null)
 
 // 画布缩放 + 左键平移视口状态
@@ -574,6 +736,42 @@ const current = reactive({
   edit_mode: 'canvas',
   sql_text: '',
   canvas: { nodes: [], edges: [] },
+})
+
+const sqlLineCount = computed(() => (current.sql_text || '').split('\n').length)
+
+// ---- SQL 语法检查（EXPLAIN 预检 + 编辑器内实时检查） ----
+const sqlChecking = ref(false)
+const sqlCheckResult = ref(null)
+const sqlDiags = ref([])
+
+const onCheckSql = async () => {
+  if (!activeWsId.value) return ElMessage.warning('请先选择开发大类')
+  if (!(current.sql_text || '').trim()) return ElMessage.warning('脚本为空，无需检查')
+  sqlChecking.value = true
+  try {
+    const res = await checkDevSql({
+      source_id: activeWs.value?.source_id || null,
+      database: activeWs.value?.database_name || '',
+      sql: current.sql_text,
+    })
+    const r = res.data || {}
+    sqlCheckResult.value = r
+    sqlDiags.value = [
+      ...(r.errors || []).map(e => ({ line: e.line, col: e.col, message: e.message, severity: 'error' })),
+      ...(r.deferred || []).map(d => ({ line: d.line, col: 1, message: d.reason, severity: 'warning' })),
+    ]
+    if (r.ok) ElMessage.success(r.message)
+    else ElMessage.error(r.message)
+  } finally {
+    sqlChecking.value = false
+  }
+}
+
+// 切换任务时清空上一次的检查结果，避免串台
+watch(() => current.id, () => {
+  sqlCheckResult.value = null
+  sqlDiags.value = []
 })
 
 const previewCols = computed(() => {
@@ -619,7 +817,7 @@ const onSaveWs = async () => {
   const res = await saveDevWorkspace(wsDlg.form, wsDlg.id)
   ElMessage.success(wsDlg.id ? '已更新开发大类' : '已创建开发大类')
   wsDlg.visible = false
-  await loadWorkspaces(res.data?.id)
+  await loadWorkspaces(activeWsId.value ? (res.data?.id || activeWsId.value) : null)
 }
 
 const onDeleteWs = async (ws) => {
@@ -627,6 +825,17 @@ const onDeleteWs = async (ws) => {
   await deleteDevWorkspace(ws.id)
   ElMessage.success('已删除开发大类')
   if (activeWsId.value === ws.id) activeWsId.value = null
+  await loadWorkspaces()
+}
+
+const backToWorkspaces = async () => {
+  activeWsId.value = null
+  folders.value = []
+  tasks.value = []
+  engineTables.value = []
+  selectedNode.value = null
+  compiledSql.value = ''
+  lastRun.value = null
   await loadWorkspaces()
 }
 
@@ -669,9 +878,8 @@ const toggleFolder = (fid) => {
 const loadWorkspaces = async (preferId = null) => {
   const res = await listDevWorkspaces()
   workspaces.value = res.data || []
-  const target = preferId
-    ? workspaces.value.find(w => w.id === preferId)
-    : (workspaces.value.find(w => w.id === activeWsId.value) || workspaces.value[0])
+  const targetId = preferId ?? activeWsId.value
+  const target = targetId ? workspaces.value.find(w => w.id === targetId) : null
   if (target) {
     await selectWorkspace(target)
   } else {
@@ -801,6 +1009,12 @@ const onStageMouseDown = (e) => {
 }
 
 const onStageMouseMove = (e) => {
+  if (dragLink.active && canvasRef.value) {
+    const rect = canvasRef.value.getBoundingClientRect()
+    dragLink.x2 = (e.clientX - rect.left - viewport.x) / viewport.scale
+    dragLink.y2 = (e.clientY - rect.top - viewport.y) / viewport.scale
+    return
+  }
   if (draggingNode) {
     const rect = canvasRef.value.getBoundingClientRect()
     const wx = (e.clientX - rect.left - viewport.x) / viewport.scale
@@ -818,6 +1032,8 @@ const onStageMouseMove = (e) => {
 const onStageMouseUp = () => {
   draggingNode = null
   isPanning.value = false
+  dragLink.active = false
+  dragLink.sourceId = null
 }
 
 // ---- 画布算子拖拽与连线 ----
@@ -867,10 +1083,36 @@ const startMoveNode = (e, n) => {
   dragOffset = { x: wx - n.x, y: wy - n.y }
 }
 
+const NODE_W = 176
+const NODE_H = 62
+
+const addEdge = (sourceId, targetId) => {
+  if (!sourceId || !targetId || sourceId === targetId) return
+  if (current.canvas.edges.some(e => e.source === sourceId && e.target === targetId)) return
+  current.canvas.edges.push({ source: sourceId, target: targetId })
+}
+
+const startDragLink = (e, n) => {
+  if (e.button !== 0 || !canvasRef.value) return
+  const p = portOutOf(n.id)
+  dragLink.active = true
+  dragLink.sourceId = n.id
+  dragLink.x1 = p.x
+  dragLink.y1 = p.y
+  dragLink.x2 = p.x
+  dragLink.y2 = p.y
+}
+
+const finishDragLink = (n) => {
+  if (dragLink.active && dragLink.sourceId && dragLink.sourceId !== n.id) {
+    addEdge(dragLink.sourceId, n.id)
+  }
+  onStageMouseUp()
+}
+
 const onNodeClick = (n) => {
   if (linkFromId.value && linkFromId.value !== n.id) {
-    const exists = current.canvas.edges.some(e => e.source === linkFromId.value && e.target === n.id)
-    if (!exists) current.canvas.edges.push({ source: linkFromId.value, target: n.id })
+    addEdge(linkFromId.value, n.id)
     linkFromId.value = null
     return
   }
@@ -892,9 +1134,25 @@ const removeEdge = (idx) => {
   current.canvas.edges.splice(idx, 1)
 }
 
-const nodeCenter = (nid) => {
+const portOutOf = (nid) => {
   const n = current.canvas.nodes.find(x => x.id === nid)
-  return n ? { x: n.x + 88, y: n.y + 32 } : { x: 0, y: 0 }
+  return n ? { x: n.x + NODE_W, y: n.y + NODE_H / 2 } : { x: 0, y: 0 }
+}
+
+const portInOf = (nid) => {
+  const n = current.canvas.nodes.find(x => x.id === nid)
+  return n ? { x: n.x, y: n.y + NODE_H / 2 } : { x: 0, y: 0 }
+}
+
+const bezierPath = (x1, y1, x2, y2) => {
+  const dx = Math.max(44, Math.abs(x2 - x1) * 0.45)
+  return `M ${x1} ${y1} C ${x1 + dx} ${y1}, ${x2 - dx} ${y2}, ${x2} ${y2}`
+}
+
+const edgePath = (srcId, dstId) => {
+  const a = portOutOf(srcId)
+  const b = portInOf(dstId)
+  return bezierPath(a.x, a.y, b.x, b.y)
 }
 
 const nodeSummary = (n) => {
@@ -970,9 +1228,14 @@ const onDelete = async () => {
 }
 
 onMounted(async () => {
+  window.addEventListener('mouseup', onStageMouseUp)
   const dsRes = await listDataSources()
   allSources.value = dsRes.data || []
   await loadWorkspaces()
+})
+
+onBeforeUnmount(() => {
+  window.removeEventListener('mouseup', onStageMouseUp)
 })
 </script>
 
@@ -983,16 +1246,58 @@ onMounted(async () => {
 .page-head p { margin: 0; color: #64748b; font-size: 13px; }
 .head-ops { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
 
+/* 开发大类列表页（卡片网格） */
+.filter-bar { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.filter-count { font-size: 12px; color: #64748b; margin-left: auto; }
+.tree-filter { display: flex; gap: 6px; margin-bottom: 8px; }
+.ws-empty {
+  background: #fff; border: 1px dashed #cbd5e1; border-radius: 12px; padding: 56px 24px;
+  text-align: center; display: flex; flex-direction: column; align-items: center; gap: 10px;
+}
+.ws-empty-title { font-size: 16px; font-weight: 600; color: #0f172a; }
+.ws-empty-sub { font-size: 13px; color: #64748b; max-width: 460px; }
+
+.ws-grid {
+  display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 14px;
+}
+.ws-card {
+  background: #fff; border: 1px solid #e2e8f0; border-radius: 12px; padding: 16px;
+  cursor: pointer; transition: all .18s ease; display: flex; flex-direction: column; gap: 10px;
+}
+.ws-card:hover {
+  border-color: #3b82f6; box-shadow: 0 6px 18px rgba(37, 99, 235, 0.08); transform: translateY(-1px);
+}
+.ws-card-head { display: flex; align-items: center; gap: 8px; }
+.ws-card-title { flex: 1; font-size: 15px; color: #0f172a; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ws-card-desc {
+  font-size: 12px; color: #64748b; line-height: 1.5; min-height: 36px;
+  display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
+}
+.ws-card-meta {
+  display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: #475569;
+  background: #f8fafc; border-radius: 8px; padding: 8px 10px;
+}
+.ws-card-foot {
+  display: flex; justify-content: space-between; align-items: center;
+  padding-top: 8px; border-top: 1px solid #f1f5f9;
+}
+.ws-stat { font-size: 12px; color: #64748b; }
+
+/* 进入大类后的顶部面包屑 */
+.ws-crumb { display: flex; align-items: flex-start; gap: 12px; flex-wrap: wrap; }
+.ws-crumb-title { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 4px; }
+.ws-crumb-title h2 { margin: 0; font-size: 19px; }
+.ws-crumb-meta { font-size: 12px; color: #64748b; }
+
 .dev-shell { display: grid; grid-template-columns: 270px 1fr; gap: 12px; min-height: 660px; }
 
-/* 左侧大类 + 目录树 */
+/* 左侧目录树 */
 .left-sidebar { display: flex; flex-direction: column; gap: 10px; max-height: 760px; }
-.ws-section, .tree-section {
+.tree-section {
   background: #fff; border: 1px solid #e2e8f0; border-radius: 10px; padding: 10px;
   display: flex; flex-direction: column; overflow: hidden;
 }
-.ws-section { max-height: 250px; }
-.tree-section { flex: 1; min-height: 360px; }
+.tree-section.full { flex: 1; min-height: 660px; }
 .sec-head { display: flex; justify-content: space-between; align-items: center; font-weight: 600; font-size: 13px; margin-bottom: 8px; color: #0f172a; }
 .ws-list, .tree-scroll { flex: 1; overflow-y: auto; display: flex; flex-direction: column; gap: 6px; padding-right: 2px; }
 .ws-item {
@@ -1075,7 +1380,11 @@ onMounted(async () => {
   transform-origin: 0 0;
 }
 .edge-svg { position: absolute; top: 0; left: 0; pointer-events: none; }
-.edge-svg g { pointer-events: stroke; }
+.edge-group { cursor: pointer; pointer-events: stroke; }
+.edge-hit { stroke: transparent; stroke-width: 14; }
+.edge-line { stroke: #475569; stroke-width: 2; transition: stroke 0.12s, stroke-width 0.12s; }
+.edge-group:hover .edge-line { stroke: #dc2626; stroke-width: 2.6; }
+.edge-draft { stroke: #2563eb; stroke-width: 2; stroke-dasharray: 5 4; pointer-events: none; }
 
 .canvas-node {
   position: absolute; width: 176px; background: #fff; border: 1px solid #cbd5e1; border-top: 3px solid #3b82f6;
@@ -1083,6 +1392,11 @@ onMounted(async () => {
 }
 .canvas-node.selected { box-shadow: 0 0 0 2px #2563eb; }
 .canvas-node.linking { box-shadow: 0 0 0 2px #f59e0b; }
+.canvas-node.link-target:hover { border-color: #2563eb; box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.22); }
+.port { position: absolute; top: 50%; width: 12px; height: 12px; margin-top: -6px; border-radius: 50%; background: #fff; border: 2px solid #64748b; transition: transform 0.12s, border-color 0.12s, background-color 0.12s; z-index: 5; }
+.port-in { left: -7px; cursor: crosshair; }
+.port-out { right: -7px; cursor: crosshair; border-color: #2563eb; }
+.port-out:hover, .canvas-node.link-target:hover .port-in { transform: scale(1.28); background: #2563eb; border-color: #2563eb; }
 .cn-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 4px; }
 .cn-type { font-weight: 600; font-size: 12px; color: #0f172a; }
 .cn-ops { display: flex; gap: 3px; }
@@ -1094,9 +1408,35 @@ onMounted(async () => {
 .col-chips { margin-top: 6px; padding-top: 6px; border-top: 1px dashed #e2e8f0; }
 .chips-title { font-size: 11px; color: #64748b; margin-bottom: 4px; }
 .kv-row { display: flex; gap: 4px; align-items: center; margin-bottom: 6px; }
-.sql-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 12px; color: #475569; margin-bottom: 6px; }
-.sql-tables-bar { display: flex; gap: 4px; align-items: center; flex-wrap: wrap; }
-.mono-input :deep(textarea) { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; }
+.sql-workspace { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+.sql-toolbar { display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; }
+.sql-title { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.sql-title-main { font-size: 14px; font-weight: 600; color: #0f172a; }
+.sql-hint { font-size: 12px; color: #64748b; }
+.sql-stat { font-size: 12px; color: #94a3b8; font-variant-numeric: tabular-nums; }
+.sql-tables {
+  display: flex; align-items: flex-start; gap: 10px; padding: 8px 10px;
+  background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 8px;
+}
+.sql-tables-label { font-size: 12px; font-weight: 600; color: #475569; white-space: nowrap; padding-top: 2px; }
+.sql-tables-list { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; max-height: 68px; overflow-y: auto; min-width: 0; }
+.tbl-chip { cursor: pointer; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; transition: all .15s; }
+.tbl-chip:hover { border-color: #2563eb; color: #2563eb; background: #eff6ff; }
+.sql-actions { display: flex; align-items: center; gap: 10px; }
+.sql-editor-wrap { border-radius: 8px; overflow: hidden; border: 1px solid #d0d7de; background: #fff; }
+.sql-check { border-radius: 8px; padding: 8px 12px; font-size: 12px; border: 1px solid #e2e8f0; background: #f8fafc; }
+.sql-check.ok { border-color: #a7f3d0; background: #f0fdf4; }
+.sql-check.fail { border-color: #fecaca; background: #fef2f2; }
+.sql-check-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; color: #0f172a; font-weight: 600; }
+.sql-check-head .muted { font-weight: normal; }
+.sql-check-list { list-style: none; margin: 6px 0 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
+.sql-check-list li { display: flex; gap: 8px; align-items: baseline; line-height: 1.5; }
+.sql-check-list .ln { flex-shrink: 0; font-weight: 600; font-variant-numeric: tabular-nums; }
+.sql-check-list .msg { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; word-break: break-all; }
+.sql-check-list li.err .ln { color: #b91c1c; }
+.sql-check-list li.warn .ln { color: #92400e; }
+.sql-check-list li.skip .ln { color: #64748b; }
+.sql-check-list li.skip .msg, .sql-check-list li.warn .msg { color: #475569; font-family: inherit; }
 .code-pre { background: #0f172a; color: #e2e8f0; padding: 10px; border-radius: 6px; font-size: 12px; overflow: auto; max-height: 220px; margin: 0; }
 .muted { color: #94a3b8; font-size: 12px; }
 </style>

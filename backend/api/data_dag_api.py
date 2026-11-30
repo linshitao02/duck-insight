@@ -28,9 +28,26 @@ def ds_status():
 @data_dag_bp.route("/catalog", methods=["GET"])
 @login_required
 def node_catalog():
-    """返回可拖入数据开发 DAG 画布的任务库（离线同步任务 + 数据开发任务）。"""
+    """返回可拖入数据开发 DAG 画布的任务库（离线同步任务 + 数据开发任务，带大类/目录/分类信息）。"""
+    from utils.db import query as db_query
+
+    folder_rows = db_query("SELECT id, name, workspace_id FROM dev_folder") or []
+    folder_map = {r["id"]: r["name"] for r in folder_rows}
+    workspaces = [
+        {"id": w["id"], "name": w["name"], "engine": (w.get("engine") or "doris").upper()}
+        for w in data_dev_service.list_workspaces()
+    ]
+
     sync_tasks = [
-        {"ref_id": t["id"], "type": "sync", "label": t["name"], "sub": f"DataX · {t['source_table']} -> {t['target_type'].upper()}"}
+        {
+            "ref_id": t["id"],
+            "type": "sync",
+            "label": t["name"],
+            "category": (t.get("category") or "").strip(),
+            "source_table": t.get("source_table") or "",
+            "target_type": (t.get("target_type") or "hdfs").upper(),
+            "sub": f"DataX · {t['source_table']} -> {t['target_type'].upper()}",
+        }
         for t in offline_sync_service.list_tasks()
     ]
     dev_tasks = [
@@ -40,12 +57,16 @@ def node_catalog():
             "label": t["name"],
             "workspace_id": t.get("workspace_id"),
             "workspace_name": t.get("workspace_name") or "默认空间",
+            "folder_id": t.get("folder_id"),
+            "folder_name": folder_map.get(t.get("folder_id")) or "",
             "engine": (t.get("engine") or "doris").upper(),
+            "edit_mode": t.get("edit_mode") or "sql",
+            "target_table": t.get("target_table") or "",
             "sub": f"{t.get('workspace_name') or '默认'} · {(t.get('engine') or 'doris').upper()} · {t.get('target_table') or t['edit_mode']}",
         }
         for t in data_dev_service.list_tasks()
     ]
-    return ok({"sync_tasks": sync_tasks, "dev_tasks": dev_tasks})
+    return ok({"sync_tasks": sync_tasks, "dev_tasks": dev_tasks, "workspaces": workspaces})
 
 
 @data_dag_bp.route("", methods=["GET"])
@@ -97,6 +118,28 @@ def dag_push_ds(did):
     try:
         res = data_dag_service.push_to_dolphinscheduler(did)
         return ok(res, "已推送并上线至 DolphinScheduler")
+    except Exception as e:
+        return fail(str(e))
+
+
+@data_dag_bp.route("/<int:did>/ds-state", methods=["GET"])
+@login_required
+def dag_ds_state(did):
+    try:
+        return ok(data_dag_service.get_ds_state(did))
+    except Exception as e:
+        return fail(str(e))
+
+
+@data_dag_bp.route("/<int:did>/ds-offline", methods=["POST"])
+@login_required
+def dag_ds_offline(did):
+    body = request.get_json(silent=True) or {}
+    withdraw = bool(body.get("withdraw"))
+    try:
+        res = data_dag_service.offline_from_dolphinscheduler(did, withdraw=withdraw)
+        msg = "已停止并从 DolphinScheduler 彻底撤回" if withdraw else "已停止运行实例并下线 DolphinScheduler 定时与工作流"
+        return ok(res, msg)
     except Exception as e:
         return fail(str(e))
 

@@ -448,6 +448,7 @@ CREATE TABLE IF NOT EXISTS `chat_memory` (
 CREATE TABLE IF NOT EXISTS `realtime_sync_task` (
   `id` int NOT NULL AUTO_INCREMENT,
   `name` varchar(128) NOT NULL,
+  `category` varchar(64) DEFAULT '' COMMENT '业务域/分类',
   `description` varchar(512) DEFAULT NULL,
   `mode` varchar(16) DEFAULT 'wizard' COMMENT 'wizard=向导模式 script=脚本模式',
   `source_id` int DEFAULT NULL COMMENT '关联 data_source.id',
@@ -474,6 +475,7 @@ CREATE TABLE IF NOT EXISTS `realtime_sync_task` (
 CREATE TABLE IF NOT EXISTS `realtime_kafka_topic` (
   `id` int NOT NULL AUTO_INCREMENT,
   `name` varchar(128) NOT NULL,
+  `category` varchar(64) DEFAULT '' COMMENT '业务域/分类',
   `partitions` int DEFAULT 1,
   `replication_factor` int DEFAULT 1,
   `retention_ms` bigint DEFAULT 604800000,
@@ -498,7 +500,8 @@ CREATE TABLE IF NOT EXISTS `metric_definition` (
   `agg_func` varchar(32) DEFAULT 'SUM' COMMENT '聚合方式 SUM/RATIO',
   `grain` varchar(128) DEFAULT 'dt,store_id,category_id,channel' COMMENT '支持维度粒度',
   `includes_refund` varchar(32) DEFAULT 'net' COMMENT 'include/exclude/net/none',
-  `refund_label` varchar(64) DEFAULT NULL COMMENT '退款口径标签',
+  `refund_label` varchar(64) DEFAULT NULL COMMENT '口径标签文本（由 caliber_tags 合并生成，供展示与旧逻辑兼容）',
+  `caliber_tags` longtext COMMENT '口径标签 JSON 数组，如 ["已扣除退款"]，可多个，按业务域给预设',
   `formula_note` text NOT NULL COMMENT '给业务人员读的标准口径原文',
   `source_table` varchar(128) DEFAULT 'dwd_order_item_rt' COMMENT '来源 Doris 明细表',
   `view_name` varchar(128) NOT NULL COMMENT '发布后的 Doris 视图名 ads_metric_*',
@@ -667,6 +670,7 @@ CREATE TABLE IF NOT EXISTS `ask_table_relation` (
 CREATE TABLE IF NOT EXISTS `offline_sync_task` (
   `id` int NOT NULL AUTO_INCREMENT,
   `name` varchar(128) NOT NULL,
+  `category` varchar(64) DEFAULT '' COMMENT '业务域/分类',
   `description` varchar(512) DEFAULT NULL,
   `source_id` int DEFAULT NULL COMMENT 'data_source.id，为空则用默认 realtime-mysql',
   `source_db` varchar(128) NOT NULL DEFAULT 'ecommerce',
@@ -790,6 +794,7 @@ CREATE TABLE IF NOT EXISTS `data_dag` (
   `id` int NOT NULL AUTO_INCREMENT,
   `name` varchar(128) NOT NULL,
   `description` varchar(512) DEFAULT NULL,
+  `category` varchar(64) DEFAULT '' COMMENT '业务域/分类',
   `nodes_json` longtext COMMENT '节点 JSON: [{id, type: sync|dev, ref_id, label, x, y}]',
   `edges_json` longtext COMMENT '边 JSON: [{source, target}]',
   `schedule_cron` varchar(64) DEFAULT NULL COMMENT '定时 Cron 表达式，如 0 0 2 * * ?',
@@ -820,4 +825,27 @@ CREATE TABLE IF NOT EXISTS `data_dag_run` (
   `end_time` datetime DEFAULT NULL,
   PRIMARY KEY (`id`),
   KEY `idx_data_dag_run` (`dag_id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE IF NOT EXISTS `doris_routine_load_meta` (
+  `job_name` varchar(128) NOT NULL,
+  `category` varchar(64) DEFAULT '' COMMENT '业务域/分类',
+  `update_time` datetime DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  PRIMARY KEY (`job_name`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE IF NOT EXISTS `sys_business_domain` (
+  `id` int NOT NULL AUTO_INCREMENT,
+  `code` varchar(64) NOT NULL COMMENT '业务域英文编码（如 trade/finance）',
+  `name` varchar(64) NOT NULL COMMENT '业务域中文名称（全站统一下拉展示值）',
+  `owner` varchar(64) DEFAULT '' COMMENT '域负责人',
+  `description` varchar(512) DEFAULT '' COMMENT '业务边界与归属说明',
+  `caliber_presets` longtext COMMENT '该域常用口径标签预设 JSON 数组',
+  `sort_order` int DEFAULT 100 COMMENT '排序权重（越小越靠前）',
+  `status` tinyint DEFAULT 1 COMMENT '1=启用, 0=停用',
+  `create_time` datetime DEFAULT CURRENT_TIMESTAMP,
+  `update_time` datetime DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  PRIMARY KEY (`id`),
+  UNIQUE KEY `uk_domain_code` (`code`),
+  UNIQUE KEY `uk_domain_name` (`name`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;

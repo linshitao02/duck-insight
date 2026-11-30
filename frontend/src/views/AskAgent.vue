@@ -115,8 +115,14 @@
                 <div v-if="turn.result.is_standard_metric !== false && turn.result.metric" class="note-card">
                   <div class="note-head">
                     <strong>口径说明（{{ turn.result.metric?.name }}）</strong>
-                    <el-tag size="small" :type="turn.result.metric?.includes_refund === 'net' ? 'success' : 'warning'">
-                      {{ turn.result.metric?.refund_label || turn.result.metric?.includes_refund }}
+                    <el-tag
+                      v-for="tag in (turn.result.metric?.caliber_tags || [])"
+                      :key="tag"
+                      size="small"
+                      type="info"
+                      class="caliber-tag-ask"
+                    >
+                      {{ tag }}
                     </el-tag>
                   </div>
                   <p>{{ turn.result.metric?.note }}</p>
@@ -547,7 +553,8 @@ onBeforeUnmount(() => {
 .note-card { background: #f8fafc; border-left: 3px solid #1d6fd8; border-radius: 6px; padding: 10px 12px; }
 .note-card.explore-note { background: #fffbeb; border-left-color: #d97706; }
 .recall-chips { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; margin-top: 8px; font-size: 12px; color: #78350f; }
-.note-head { display: flex; align-items: center; gap: 8px; margin-bottom: 4px; font-size: 13px; }
+.note-head { display: flex; align-items: center; gap: 8px; margin-bottom: 4px; font-size: 13px; flex-wrap: wrap; }
+.caliber-tag-ask { margin: 0; }
 .note-card p { margin: 0; font-size: 12px; color: #475569; line-height: 1.6; }
 
 .viz-box { border: 1px solid #e2e8f0; border-radius: 10px; padding: 12px; background: #fff; }

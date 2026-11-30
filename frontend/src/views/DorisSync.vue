@@ -126,12 +126,33 @@
     <el-card shadow="never" class="main-card">
       <el-tabs v-model="activeTab">
         <!-- Tab 1: Routine Load 入库任务 -->
-        <el-tab-pane :label="`Routine Load 入库 (${routineLoads.length})`" name="loads">
-          <el-table :data="routineLoads" v-loading="loading" empty-text="还没有 Routine Load 入库作业，点击右上角「新建 Routine Load」">
-            <el-table-column prop="name" label="入库作业名" min-width="180">
+        <el-tab-pane :label="`Routine Load 入库 (${filteredLoads.length}/${routineLoads.length})`" name="loads">
+          <div class="filter-bar">
+            <el-select v-model="rlFilterCategory" size="small" clearable placeholder="按业务域/分类筛选" style="width:170px">
+              <el-option label="全部分类" value="" />
+              <el-option v-for="c in loadCategories" :key="c" :label="c" :value="c" />
+              <el-option label="未分类" value="__NONE__" />
+            </el-select>
+            <el-select v-model="rlFilterState" size="small" clearable placeholder="全部状态" style="width:130px">
+              <el-option label="全部状态" value="" />
+              <el-option label="RUNNING" value="RUNNING" />
+              <el-option label="PAUSED" value="PAUSED" />
+              <el-option label="STOPPED" value="STOPPED" />
+            </el-select>
+            <el-input v-model="rlFilterKeyword" size="small" clearable placeholder="搜索作业名 / Topic / 目标表..." style="width:240px" />
+          </div>
+          <el-table :data="filteredLoads" v-loading="loading" empty-text="还没有 Routine Load 入库作业，点击右上角「新建 Routine Load」">
+            <el-table-column prop="name" label="入库作业名" min-width="170">
               <template #default="{ row }">
                 <strong>{{ row.name }}</strong>
                 <div class="muted">{{ row.create_time || '-' }}</div>
+              </template>
+            </el-table-column>
+
+            <el-table-column label="业务域/分类" width="120">
+              <template #default="{ row }">
+                <el-tag v-if="row.category" size="small" effect="plain">{{ row.category }}</el-tag>
+                <span v-else class="muted">未分类</span>
               </template>
             </el-table-column>
 
@@ -195,6 +216,7 @@
                 >
                   停止
                 </el-button>
+                <el-button link type="primary" @click="openCatDialog(row)">设分类</el-button>
                 <el-button link type="primary" @click="openLoadDetail(row)">详情</el-button>
               </template>
             </el-table-column>
@@ -348,6 +370,17 @@
         <el-form-item label="入库作业名" required>
           <el-input v-model="createDialog.form.job_name" placeholder="例如 rl_oms_shipment" />
         </el-form-item>
+        <el-form-item label="业务域/分类">
+          <el-select
+            v-model="createDialog.form.category"
+            filterable
+            clearable
+            placeholder="从系统业务域选择"
+            style="width: 100%"
+          >
+            <el-option v-for="c in domainNames" :key="c" :label="c" :value="c" />
+          </el-select>
+        </el-form-item>
         <el-form-item label="来源 Kafka 主题" required>
           <el-select v-model="createDialog.form.topic" filterable allow-create placeholder="选择或输入 Kafka 主题" style="width: 100%">
             <el-option v-for="t in kafkaTopics" :key="t.name" :label="t.name" :value="t.name" />
@@ -385,6 +418,30 @@
       </template>
     </el-dialog>
 
+    <!-- 设置 Routine Load 分类弹窗 -->
+    <el-dialog v-model="catDialog.visible" title="设置入库作业业务域/分类" width="420px">
+      <el-form label-width="92px">
+        <el-form-item label="入库作业名">
+          <code>{{ catDialog.job_name }}</code>
+        </el-form-item>
+        <el-form-item label="业务域/分类">
+          <el-select
+            v-model="catDialog.category"
+            filterable
+            clearable
+            placeholder="从系统业务域选择"
+            style="width: 100%"
+          >
+            <el-option v-for="c in catFormOptions" :key="c" :label="c" :value="c" />
+          </el-select>
+        </el-form-item>
+      </el-form>
+      <template #footer>
+        <el-button @click="catDialog.visible = false">取消</el-button>
+        <el-button type="primary" :loading="catDialog.saving" @click="saveLoadCategory">保存</el-button>
+      </template>
+    </el-dialog>
+
     <!-- Routine Load 详情弹窗 -->
     <el-dialog v-model="detailDialog.visible" :title="`Routine Load 详情 · ${detailDialog.row?.name || ''}`" width="640px">
       <template v-if="detailDialog.row">
@@ -410,9 +467,10 @@
 </template>
 
 <script setup>
-import { onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
+import { useDomainOptions } from '@/utils/domainStore'
 import {
   controlDorisRoutineLoad,
   createDorisRoutineLoad,
@@ -422,7 +480,8 @@ import {
   listDorisRoutineLoads,
   listDorisTables,
   listKafkaTopics,
-  previewDorisTable
+  previewDorisTable,
+  updateDorisRoutineLoadCategory
 } from '@/api'
 
 const router = useRouter()
@@ -434,6 +493,27 @@ const dorisOverview = ref({})
 const rtOverview = ref({})
 const kafkaTopics = ref([])
 const routineLoads = ref([])
+const { domainNames, ensureDomains, mergeWithExisting } = useDomainOptions()
+const rlFilterCategory = ref('')
+const rlFilterState = ref('')
+const rlFilterKeyword = ref('')
+const loadCategories = computed(() => mergeWithExisting(routineLoads.value.map(r => r.category)))
+const catFormOptions = computed(() => {
+  const cur = (catDialog.category || '').trim()
+  return cur && !domainNames.value.includes(cur) ? [cur, ...domainNames.value] : domainNames.value
+})
+const filteredLoads = computed(() => {
+  const kw = rlFilterKeyword.value.trim().toLowerCase()
+  return routineLoads.value.filter(r => {
+    const cat = (r.category || '').trim()
+    if (rlFilterCategory.value === '__NONE__' && cat) return false
+    if (rlFilterCategory.value && rlFilterCategory.value !== '__NONE__' && cat !== rlFilterCategory.value) return false
+    if (rlFilterState.value && r.state !== rlFilterState.value) return false
+    if (kw && !`${r.name || ''} ${cat} ${r.topic || ''} ${r.table_name || ''}`.toLowerCase().includes(kw)) return false
+    return true
+  })
+})
+const catDialog = reactive({ visible: false, saving: false, job_name: '', category: '' })
 const tables = ref([])
 
 const selectedTable = ref('')
@@ -470,6 +550,7 @@ const createDialog = reactive({
   submitting: false,
   form: {
     job_name: '',
+    category: '',
     topic: '',
     table_name: '',
     format: 'debezium-json',
@@ -572,6 +653,7 @@ function openInConsole(tableName) {
 function openCreateDialog() {
   createDialog.form = {
     job_name: '',
+    category: '',
     topic: kafkaTopics.value[0]?.name || '',
     table_name: tables.value[0]?.name || '',
     format: 'debezium-json',
@@ -598,6 +680,26 @@ async function submitCreateLoad() {
     ElMessage.error(e?.message || '创建失败')
   } finally {
     createDialog.submitting = false
+  }
+}
+
+function openCatDialog(row) {
+  catDialog.job_name = row.name
+  catDialog.category = row.category || ''
+  catDialog.visible = true
+}
+
+async function saveLoadCategory() {
+  catDialog.saving = true
+  try {
+    await updateDorisRoutineLoadCategory(catDialog.job_name, catDialog.category)
+    ElMessage.success('分类已更新')
+    catDialog.visible = false
+    await loadAll()
+  } catch (e) {
+    ElMessage.error(e?.message || '更新失败')
+  } finally {
+    catDialog.saving = false
   }
 }
 
@@ -652,6 +754,7 @@ function setupTimer() {
 watch(autoRefresh, setupTimer)
 
 onMounted(async () => {
+  ensureDomains()
   await loadAll()
   setupTimer()
 })
@@ -695,6 +798,7 @@ onBeforeUnmount(() => {
 .pipe-arrow { font-size: 18px; color: #94a3b8; font-weight: 700; text-align: center; }
 
 .cluster-bar, .main-card { border-radius: 10px; }
+.filter-bar { display: flex; align-items: center; gap: 8px; margin-bottom: 12px; flex-wrap: wrap; }
 .cluster-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 16px; }
 .c-item { display: flex; flex-direction: column; gap: 5px; }
 .c-k { font-size: 12px; color: #64748b; }

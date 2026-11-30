@@ -94,6 +94,21 @@ def _resolve_ws_ctx(wid: int | None):
 
 
 # ---- 元数据（兼容 Doris / MySQL / Hive）----
+@data_dev_bp.route("/sql/check", methods=["POST"])
+@login_required
+def dev_sql_check():
+    """SQL 语法检查：在绑定引擎上通过 EXPLAIN 预检，返回带行号的错误列表（不执行、不改数据）。"""
+    body = request.get_json(silent=True) or {}
+    try:
+        return ok(data_dev_service.check_sql(
+            body.get("source_id") or None,
+            body.get("database") or "",
+            body.get("sql") or "",
+        ))
+    except Exception as e:
+        return fail(str(e))
+
+
 @data_dev_bp.route("/databases", methods=["GET"])
 @login_required
 def dev_databases():

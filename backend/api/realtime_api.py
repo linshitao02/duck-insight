@@ -151,6 +151,15 @@ def create_topic():
         return fail(str(e))
 
 
+@realtime_bp.route("/topics/<name>", methods=["PUT"])
+@admin_required
+def update_topic(name):
+    try:
+        return ok(svc.update_topic(name, request.get_json(silent=True) or {}), "主题分类已更新")
+    except Exception as e:
+        return fail(str(e))
+
+
 @realtime_bp.route("/topics/<name>", methods=["DELETE"])
 @admin_required
 def delete_topic(name):

@@ -3,7 +3,7 @@
 
 被以下几类对象共用，避免通道 A / 通道 B 各自维护一套召回逻辑：
 - table   ：白名单探索表（表名、业务名、表注释、启用字段及字段注释）
-- metric  ：标准指标（名称、编码、口径说明、退款口径、关联术语同义词）
+- metric  ：标准指标（名称、编码、口径说明、口径标签、关联术语同义词）
 - term    ：业务术语同义词（term、synonyms、description）
 - example ：已审核 SQL 示例（question、metric_code、description）
 

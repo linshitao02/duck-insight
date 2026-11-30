@@ -98,21 +98,76 @@ def _ensure_dev_and_metric_columns():
             ("database_name", "TEXT", "varchar(128) DEFAULT NULL"),
             ("materialize_type", "TEXT DEFAULT 'view'", "varchar(16) DEFAULT 'view'"),
             ("schedule_cycle", "TEXT DEFAULT 'realtime'", "varchar(32) DEFAULT 'realtime'"),
+            # 口径标签改为通用多值标签（替代仅适用于电商订单的退款口径枚举）
+            ("caliber_tags", "TEXT", "longtext"),
         ]:
             _ensure_column("metric_definition", col, sdef, mdef)
 
-        # 归集未绑定大类的历史开发任务到默认 Doris 大类
+        # 离线同步、实时同步、Kafka 主题补齐业务域/分类字段
+        for tbl in ("offline_sync_task", "realtime_sync_task", "realtime_kafka_topic", "data_dag"):
+            _ensure_column(tbl, "category", "TEXT DEFAULT ''", "varchar(64) DEFAULT ''")
+
+        # Doris Routine Load 业务域/分类本地元数据表
+        if DB_ENGINE == "sqlite":
+            execute(
+                "CREATE TABLE IF NOT EXISTS doris_routine_load_meta ("
+                "job_name TEXT PRIMARY KEY, "
+                "category TEXT DEFAULT '', "
+                "update_time DATETIME DEFAULT CURRENT_TIMESTAMP)"
+            )
+            execute(
+                "CREATE TABLE IF NOT EXISTS sys_business_domain ("
+                "id INTEGER PRIMARY KEY AUTOINCREMENT, "
+                "code TEXT NOT NULL UNIQUE, "
+                "name TEXT NOT NULL UNIQUE, "
+                "owner TEXT DEFAULT '', "
+                "description TEXT DEFAULT '', "
+                "caliber_presets TEXT, "
+                "sort_order INTEGER DEFAULT 100, "
+                "status INTEGER DEFAULT 1, "
+                "create_time DATETIME DEFAULT CURRENT_TIMESTAMP, "
+                "update_time DATETIME DEFAULT CURRENT_TIMESTAMP)"
+            )
+        else:
+            execute(
+                "CREATE TABLE IF NOT EXISTS `doris_routine_load_meta` ("
+                "`job_name` varchar(128) NOT NULL, "
+                "`category` varchar(64) DEFAULT '', "
+                "`update_time` datetime DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP, "
+                "PRIMARY KEY (`job_name`)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4"
+            )
+            execute(
+                "CREATE TABLE IF NOT EXISTS `sys_business_domain` ("
+                "`id` int NOT NULL AUTO_INCREMENT, "
+                "`code` varchar(64) NOT NULL, "
+                "`name` varchar(64) NOT NULL, "
+                "`owner` varchar(64) DEFAULT '', "
+                "`description` varchar(512) DEFAULT '', "
+                "`caliber_presets` longtext, "
+                "`sort_order` int DEFAULT 100, "
+                "`status` tinyint DEFAULT 1, "
+                "`create_time` datetime DEFAULT CURRENT_TIMESTAMP, "
+                "`update_time` datetime DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP, "
+                "PRIMARY KEY (`id`), UNIQUE KEY `uk_domain_code` (`code`), UNIQUE KEY `uk_domain_name` (`name`)"
+                ") ENGINE=InnoDB DEFAULT CHARSET=utf8mb4"
+            )
+
+        # 归集未绑定大类的历史开发任务到默认开发大类
         orphan = query("SELECT COUNT(*) AS c FROM dev_task WHERE workspace_id IS NULL", one=True)
         if orphan and int(orphan.get("c") or 0) > 0:
-            ws = query("SELECT id FROM dev_workspace WHERE name=%s LIMIT 1", ("Doris 数仓开发",), one=True)
+            ws = query(
+                "SELECT id FROM dev_workspace WHERE name IN (%s, %s) LIMIT 1",
+                ("默认数仓开发", "Doris 数仓开发"),
+                one=True,
+            )
             ws_id = ws["id"] if ws else None
             if not ws_id:
                 execute(
                     "INSERT INTO dev_workspace (name, description, source_id, engine, database_name, username) "
                     "VALUES (%s, %s, NULL, %s, %s, %s)",
-                    ("Doris 数仓开发", "默认实时数仓开发大类（系统自动归集历史任务）", "doris", "dw_ecommerce", "system"),
+                    ("默认数仓开发", "默认数仓开发大类（系统自动归集历史任务）", "doris", "dw_ecommerce", "system"),
                 )
-                ws = query("SELECT id FROM dev_workspace WHERE name=%s LIMIT 1", ("Doris 数仓开发",), one=True)
+                ws = query("SELECT id FROM dev_workspace WHERE name=%s LIMIT 1", ("默认数仓开发",), one=True)
                 ws_id = ws["id"] if ws else None
             if ws_id:
                 execute("UPDATE dev_task SET workspace_id=%s WHERE workspace_id IS NULL", (ws_id,))
@@ -642,4 +697,10 @@ def seed_defaults():
         print("[探索表] 白名单数据表目录与混合索引元数据已就绪")
     except Exception as e:
         print(f"[探索表] 初始化失败: {e}")
+    try:
+        from services.domain_service import ensure_default_domains
+        ensure_default_domains()
+        print("[业务域] 系统级业务域主数据已就绪")
+    except Exception as e:
+        print(f"[业务域] 初始化失败: {e}")
     execute("SELECT 1")

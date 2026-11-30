@@ -51,6 +51,16 @@ def create_routine_load():
         return fail(str(e))
 
 
+@doris_bp.route("/routine-loads/<job_name>/category", methods=["PUT"])
+@admin_required
+def update_routine_load_category(job_name):
+    body = request.get_json(silent=True) or {}
+    try:
+        return ok(svc.set_routine_load_category(job_name, body.get("category") or ""), "入库作业分类已更新")
+    except Exception as e:
+        return fail(str(e))
+
+
 @doris_bp.route("/routine-loads/<job_name>/<action>", methods=["POST"])
 @admin_required
 def control_routine_load(job_name, action):
