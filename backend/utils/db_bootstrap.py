@@ -25,7 +25,99 @@ def ensure_database():
         _ensure_sqlite()
     else:
         _ensure_mysql()
+    _ensure_ask_session_columns()
+    _ensure_dev_and_metric_columns()
     seed_defaults()
+
+
+def _ensure_ask_session_columns():
+    """兼容老库：为 ask_record 补齐 response_json 列（保存完整召回与查询结果）。"""
+    from utils.db import clear_column_cache, execute, query
+    try:
+        if DB_ENGINE == "sqlite":
+            cols = [r.get("name") for r in query("PRAGMA table_info(ask_record)")]
+            if cols and "response_json" not in cols:
+                execute("ALTER TABLE ask_record ADD COLUMN response_json TEXT")
+                clear_column_cache()
+        else:
+            row = query(
+                "SELECT COLUMN_NAME FROM information_schema.columns "
+                "WHERE TABLE_SCHEMA=%s AND TABLE_NAME='ask_record' AND COLUMN_NAME='response_json'",
+                (DB_CONFIG["database"],),
+                one=True,
+            )
+            if not row:
+                execute("ALTER TABLE ask_record ADD COLUMN `response_json` longtext")
+                clear_column_cache()
+    except Exception as e:
+        print(f"[数据库] 检查 ask_record.response_json 跳过: {e}")
+
+
+def _ensure_column(table: str, col: str, sqlite_def: str, mysql_def: str):
+    from utils.db import clear_column_cache, execute, query
+    if DB_ENGINE == "sqlite":
+        cols = [r.get("name") for r in query(f"PRAGMA table_info({table})")]
+        if cols and col not in cols:
+            execute(f"ALTER TABLE {table} ADD COLUMN {col} {sqlite_def}")
+            clear_column_cache()
+    else:
+        row = query(
+            "SELECT COLUMN_NAME FROM information_schema.columns "
+            "WHERE TABLE_SCHEMA=%s AND TABLE_NAME=%s AND COLUMN_NAME=%s",
+            (DB_CONFIG["database"], table, col),
+            one=True,
+        )
+        if not row:
+            execute(f"ALTER TABLE `{table}` ADD COLUMN `{col}` {mysql_def}")
+            clear_column_cache()
+
+
+def _ensure_dev_and_metric_columns():
+    """兼容老库：补齐数据开发大类/目录/多引擎字段及离线指标字段，并归集历史开发任务。"""
+    from utils.db import execute, query
+    try:
+        for col, sdef, mdef in [
+            ("workspace_id", "INTEGER", "int DEFAULT NULL"),
+            ("folder_id", "INTEGER", "int DEFAULT NULL"),
+            ("source_id", "INTEGER", "int DEFAULT NULL"),
+            ("database_name", "TEXT", "varchar(128) DEFAULT NULL"),
+        ]:
+            _ensure_column("dev_task", col, sdef, mdef)
+
+        for col, sdef, mdef in [
+            ("workspace_id", "INTEGER", "int DEFAULT NULL"),
+            ("engine", "TEXT DEFAULT 'doris'", "varchar(32) DEFAULT 'doris'"),
+            ("task_name", "TEXT", "varchar(128) DEFAULT NULL"),
+        ]:
+            _ensure_column("dev_task_run", col, sdef, mdef)
+
+        for col, sdef, mdef in [
+            ("freshness", "TEXT DEFAULT 'realtime'", "varchar(16) DEFAULT 'realtime'"),
+            ("engine", "TEXT DEFAULT 'doris'", "varchar(32) DEFAULT 'doris'"),
+            ("source_id", "INTEGER", "int DEFAULT NULL"),
+            ("database_name", "TEXT", "varchar(128) DEFAULT NULL"),
+            ("materialize_type", "TEXT DEFAULT 'view'", "varchar(16) DEFAULT 'view'"),
+            ("schedule_cycle", "TEXT DEFAULT 'realtime'", "varchar(32) DEFAULT 'realtime'"),
+        ]:
+            _ensure_column("metric_definition", col, sdef, mdef)
+
+        # 归集未绑定大类的历史开发任务到默认 Doris 大类
+        orphan = query("SELECT COUNT(*) AS c FROM dev_task WHERE workspace_id IS NULL", one=True)
+        if orphan and int(orphan.get("c") or 0) > 0:
+            ws = query("SELECT id FROM dev_workspace WHERE name=%s LIMIT 1", ("Doris 数仓开发",), one=True)
+            ws_id = ws["id"] if ws else None
+            if not ws_id:
+                execute(
+                    "INSERT INTO dev_workspace (name, description, source_id, engine, database_name, username) "
+                    "VALUES (%s, %s, NULL, %s, %s, %s)",
+                    ("Doris 数仓开发", "默认实时数仓开发大类（系统自动归集历史任务）", "doris", "dw_ecommerce", "system"),
+                )
+                ws = query("SELECT id FROM dev_workspace WHERE name=%s LIMIT 1", ("Doris 数仓开发",), one=True)
+                ws_id = ws["id"] if ws else None
+            if ws_id:
+                execute("UPDATE dev_task SET workspace_id=%s WHERE workspace_id IS NULL", (ws_id,))
+    except Exception as e:
+        print(f"[数据库] 检查数据开发/指标新列跳过: {e}")
 
 
 def _ensure_sqlite():
@@ -538,4 +630,16 @@ def seed_defaults():
         print(f"[BI] 实时看板 id={rt.get('id') if rt else None}")
     except Exception as e:
         print(f"[BI] 监测看板初始化失败: {e}")
+    try:
+        from services.metric_service import ensure_default_metrics_and_semantics
+        ensure_default_metrics_and_semantics()
+        print("[指标] 核心指标目录、术语库、权限策略与制度文档权限已就绪")
+    except Exception as e:
+        print(f"[指标] 初始化失败: {e}")
+    try:
+        from services.table_catalog_service import ensure_default_table_whitelist
+        ensure_default_table_whitelist()
+        print("[探索表] 白名单数据表目录与混合索引元数据已就绪")
+    except Exception as e:
+        print(f"[探索表] 初始化失败: {e}")
     execute("SELECT 1")

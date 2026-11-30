@@ -13,8 +13,13 @@ echo "[2/3] 设置 vm.max_map_count = 2000000（Doris BE 硬性要求）..."
 sysctl -w vm.max_map_count=2000000
 echo "vm.max_map_count=2000000" > /etc/sysctl.d/99-doris.conf
 
-echo "[3/3] 关闭 Swap（Doris BE 启动前要求关闭 swap）..."
+echo "[3/3] 关闭 Swap（Doris BE 启动前要求关闭 swap，否则 BE 入口脚本会反复重启）..."
 swapoff -a || true
-echo "  提示：如需重启宿主机后仍保持关闭 swap，请注释 /etc/fstab 中的 swap 行。"
+# 持久化：注释 /etc/fstab 中未注释的 swap 行，重启后不会再挂载（已备份到 /etc/fstab.bak-duck-insight）
+if grep -qE '^[^#].*[[:space:]]swap[[:space:]]' /etc/fstab; then
+  cp -n /etc/fstab /etc/fstab.bak-duck-insight
+  sed -i -E '/^[^#].*[[:space:]]swap[[:space:]]/ s/^/# /' /etc/fstab
+  echo "  已在 /etc/fstab 中注释 swap 行"
+fi
 
 echo "宿主机环境准备完成。"

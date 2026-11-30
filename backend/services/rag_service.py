@@ -19,7 +19,7 @@ from config import (
 _LOCK = threading.Lock()
 ALLOWED_EXTS = {".pdf", ".md", ".txt", ".docx"}
 PROTECTED = {"readme.md"}
-CHUNKER_VERSION = "recursive-v2"
+CHUNKER_VERSION = "recursive-v3-cite"
 INDEX_FILE = "index.faiss"
 META_FILE = "meta.pkl"
 
@@ -148,6 +148,33 @@ def _chunk_text(text, size=RAG_CHUNK_SIZE, overlap=RAG_CHUNK_OVERLAP):
     return _recursive_split(raw, list(_SEPARATORS), size, overlap)
 
 
+def _locate_chunk_meta(raw_text: str, part: str, search_from: int = 0) -> tuple[int, int, str, int]:
+    """定位切片在原文中的起止行号与所属章节标题，确保原文引用可追溯。"""
+    raw = (raw_text or "").replace("\r\n", "\n")
+    needle = (part or "").strip()
+    if not raw or not needle:
+        return 1, 1, "正文", search_from
+    probe = needle[:min(len(needle), 64)]
+    pos = raw.find(probe, max(0, search_from))
+    if pos < 0:
+        pos = raw.find(probe)
+    if pos < 0:
+        return 1, 1, "正文", search_from
+    end_pos = min(len(raw), pos + len(needle))
+    prefix = raw[:pos]
+    line_start = prefix.count("\n") + 1
+    line_end = line_start + needle.count("\n")
+
+    # 查找片段内或片段前最近的 Markdown 标题
+    heading = "正文"
+    for line in (prefix + "\n" + needle.splitlines()[0]).splitlines():
+        s = line.strip()
+        if s.startswith("#"):
+            heading = re.sub(r"^#+\s*", "", s).strip() or heading
+    next_cursor = max(pos + 1, end_pos - RAG_CHUNK_OVERLAP)
+    return line_start, line_end, heading, next_cursor
+
+
 class RagService:
     _instance = None
 
@@ -206,16 +233,47 @@ class RagService:
             "error": self.error,
         }
 
-    def list_docs(self, page=1, page_size=10, keyword=None):
+    def _doc_perm_map(self):
+        try:
+            from services import metric_service
+            return metric_service.list_doc_permissions()
+        except Exception:
+            return {}
+
+    def _can_access(self, name, user):
+        if not user:
+            return True
+        try:
+            from services import metric_service
+            return metric_service.can_user_access_doc(name, user)
+        except Exception:
+            return True
+
+    def list_docs(self, page=1, page_size=10, keyword=None, user=None):
         keyword = (keyword or "").strip().lower()
+        perm_map = self._doc_perm_map()
         counts = {}
         for c in self.chunks:
             src = c.get("source")
             counts[src] = counts.get(src, 0) + 1
         items = []
+        is_admin = (user or {}).get("role") == "admin"
         for path in self._files():
             name = os.path.basename(path)
-            if keyword and keyword not in name.lower():
+            perm = perm_map.get(name) or {
+                "doc_code": "",
+                "title": name,
+                "category": "参考知识",
+                "department": "公共知识库",
+                "access_level": "public",
+                "allowed_roles": ["admin", "analyst", "user"],
+                "version": "V1.0",
+                "remark": "",
+            }
+            can_access = self._can_access(name, user)
+            if user and not is_admin and not can_access:
+                continue
+            if keyword and keyword not in name.lower() and keyword not in (perm.get("title") or "").lower():
                 continue
             st = os.stat(path)
             items.append({
@@ -223,7 +281,18 @@ class RagService:
                 "size": st.st_size,
                 "mtime": datetime.fromtimestamp(st.st_mtime).isoformat(),
                 "chunk_count": counts.get(name, 0),
+                "doc_code": perm.get("doc_code") or "",
+                "title": perm.get("title") or name,
+                "category": perm.get("category") or "参考知识",
+                "department": perm.get("department") or "公共知识库",
+                "access_level": perm.get("access_level") or "public",
+                "allowed_roles": perm.get("allowed_roles") or ["admin", "analyst", "user"],
+                "version": perm.get("version") or "V1.0",
+                "remark": perm.get("remark") or "",
+                "can_access": can_access,
             })
+        # 制度文档优先排在前面
+        items.sort(key=lambda x: (0 if x.get("doc_code") else 1, x.get("doc_code") or "", x["name"]))
         total = len(items)
         page = max(int(page or 1), 1)
         page_size = min(max(int(page_size or 10), 1), 100)
@@ -235,11 +304,15 @@ class RagService:
             "page_size": page_size,
         }
 
-    def get_doc(self, name):
+    def get_doc(self, name, user=None):
         name = os.path.basename(name or "")
         path = os.path.join(self.docs_dir, name)
         if not os.path.isfile(path):
             return None
+        if user and not self._can_access(name, user):
+            raise PermissionError("无权查看该密级文档")
+        perm_map = self._doc_perm_map()
+        perm = perm_map.get(name) or {}
         st = os.stat(path)
         chunks = [c for c in self.chunks if c.get("source") == name]
         chunks = sorted(chunks, key=lambda x: int(x.get("idx") or 0))
@@ -250,12 +323,20 @@ class RagService:
             "text": _read_file(path),
             "chunk_count": len(chunks),
             "chunks": chunks,
+            "doc_code": perm.get("doc_code") or "",
+            "title": perm.get("title") or name,
+            "category": perm.get("category") or "参考知识",
+            "department": perm.get("department") or "公共知识库",
+            "access_level": perm.get("access_level") or "public",
+            "allowed_roles": perm.get("allowed_roles") or ["admin", "analyst", "user"],
         }
 
-    def list_chunks(self, source=None, page=1, page_size=20):
+    def list_chunks(self, source=None, page=1, page_size=20, user=None):
         rows = list(self.chunks)
         if source:
             rows = [c for c in rows if c.get("source") == os.path.basename(source)]
+        if user:
+            rows = [c for c in rows if self._can_access(c.get("source"), user)]
         total = len(rows)
         page = max(int(page or 1), 1)
         page_size = min(max(int(page_size or 20), 1), 200)
@@ -319,11 +400,18 @@ class RagService:
     def rebuild(self):
         chunks = []
         for path in self._files():
+            name = os.path.basename(path)
             text = _read_file(path)
+            cursor = 0
             for i, part in enumerate(_chunk_text(text)):
+                line_start, line_end, heading, cursor = _locate_chunk_meta(text, part, cursor)
                 chunks.append({
-                    "source": os.path.basename(path),
+                    "chunk_id": f"{name}#{i}",
+                    "source": name,
                     "idx": i,
+                    "heading": heading,
+                    "line_start": line_start,
+                    "line_end": line_end,
                     "text": part,
                     "char_len": len(part),
                 })
@@ -345,21 +433,69 @@ class RagService:
         self.ready = True
         self.error = None
 
-    def search(self, query_text, top_k=None):
+    def search(self, query_text, top_k=None, user=None, category=None, return_meta=False):
         if self.index is None or self.index.ntotal == 0 or not self.chunks:
-            return []
+            return {"snippets": [], "denied_count": 0, "denied_levels": []} if return_meta else []
+        want = int(top_k or RAG_TOP_K)
+        # 多召回一些候选，过滤掉无权访问的文档后仍能凑足 top_k
+        probe_k = min(max(want * 5, 24), int(self.index.ntotal))
         q = np.ascontiguousarray(self.embedder.encode([query_text or ""]), dtype=np.float32)
-        k = min(top_k or RAG_TOP_K, int(self.index.ntotal))
-        scores, idxs = self.index.search(q, k)
+        scores, idxs = self.index.search(q, probe_k)
+        perm_map = self._doc_perm_map()
         out = []
+        denied_count = 0
+        denied_levels = set()
+        denied_top_score = 0.0
         for score, i in zip(scores[0].tolist(), idxs[0].tolist()):
             if i < 0:
                 continue
-            if float(score) < RAG_SCORE_THRESHOLD:
+            fscore = float(score)
+            if fscore < RAG_SCORE_THRESHOLD:
                 continue
-            item = dict(self.chunks[int(i)])
-            item["score"] = round(float(score), 4)
+            chunk = self.chunks[int(i)]
+            src = chunk.get("source")
+            perm = perm_map.get(src) or {
+                "doc_code": "",
+                "title": src,
+                "category": "参考知识",
+                "department": "公共知识库",
+                "access_level": "public",
+                "allowed_roles": ["admin", "analyst", "user"],
+            }
+            if category and perm.get("category") != category:
+                continue
+            if user and not self._can_access(src, user):
+                denied_count += 1
+                denied_levels.add(perm.get("access_level") or "restricted")
+                if fscore > denied_top_score:
+                    denied_top_score = fscore
+                continue
+            item = dict(chunk)
+            item["score"] = round(fscore, 4)
+            item["ref_no"] = len(out) + 1
+            item["doc_code"] = perm.get("doc_code") or ""
+            item["doc_title"] = perm.get("title") or src
+            item["category"] = perm.get("category") or "参考知识"
+            item["department"] = perm.get("department") or "公共知识库"
+            item["access_level"] = perm.get("access_level") or "public"
             out.append(item)
+            if len(out) >= want:
+                break
+        allowed_top_score = max((float(x["score"]) for x in out), default=0.0)
+        # 若最相关的命中是无权访问的机密/内部文档，则不拿低分无关文档凑数，直接触发权限拦截
+        access_blocked = bool(
+            denied_count > 0
+            and (len(out) == 0 or denied_top_score >= allowed_top_score + 0.06)
+        )
+        if access_blocked:
+            out = []
+        if return_meta:
+            return {
+                "snippets": out,
+                "denied_count": denied_count,
+                "denied_levels": sorted(denied_levels),
+                "access_blocked": access_blocked,
+            }
         return out
 
 

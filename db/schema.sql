@@ -487,3 +487,337 @@ CREATE TABLE IF NOT EXISTS `realtime_kafka_topic` (
   PRIMARY KEY (`id`),
   UNIQUE KEY `uk_topic_name` (`name`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE IF NOT EXISTS `metric_definition` (
+  `id` int NOT NULL AUTO_INCREMENT,
+  `code` varchar(64) NOT NULL COMMENT '稳定指标编码，如 gmv_net',
+  `name` varchar(128) NOT NULL COMMENT '中文名称',
+  `domain` varchar(64) DEFAULT '电商交易' COMMENT '业务域',
+  `metric_type` varchar(32) DEFAULT 'atomic' COMMENT 'atomic=原子/衍生汇总 ratio=复合比率',
+  `unit` varchar(32) DEFAULT '元' COMMENT '单位',
+  `agg_func` varchar(32) DEFAULT 'SUM' COMMENT '聚合方式 SUM/RATIO',
+  `grain` varchar(128) DEFAULT 'dt,store_id,category_id,channel' COMMENT '支持维度粒度',
+  `includes_refund` varchar(32) DEFAULT 'net' COMMENT 'include/exclude/net/none',
+  `refund_label` varchar(64) DEFAULT NULL COMMENT '退款口径标签',
+  `formula_note` text NOT NULL COMMENT '给业务人员读的标准口径原文',
+  `source_table` varchar(128) DEFAULT 'dwd_order_item_rt' COMMENT '来源 Doris 明细表',
+  `view_name` varchar(128) NOT NULL COMMENT '发布后的 Doris 视图名 ads_metric_*',
+  `view_sql` longtext NOT NULL COMMENT 'Doris 视图定义 SELECT 语句',
+  `owner` varchar(64) DEFAULT '数据中台' COMMENT '口径负责人',
+  `freshness` varchar(16) DEFAULT 'realtime' COMMENT 'realtime=实时 offline=离线',
+  `engine` varchar(32) DEFAULT 'doris' COMMENT 'doris/hive/mysql',
+  `source_id` int DEFAULT NULL COMMENT '离线指标绑定的数据源 ID',
+  `database_name` varchar(128) DEFAULT NULL COMMENT '离线指标所在库名',
+  `materialize_type` varchar(16) DEFAULT 'view' COMMENT 'view=视图 table=物化汇总表',
+  `schedule_cycle` varchar(32) DEFAULT 'realtime' COMMENT 'realtime/T+1/hourly',
+  `publish_status` varchar(32) DEFAULT 'draft' COMMENT 'draft/published',
+  `version` int DEFAULT 1 COMMENT '版本号，发布时递增',
+  `last_publish_time` datetime DEFAULT NULL,
+  `last_publish_error` text,
+  `is_sensitive` tinyint DEFAULT 0 COMMENT '是否敏感指标',
+  `status` tinyint DEFAULT 1,
+  `create_time` datetime DEFAULT CURRENT_TIMESTAMP,
+  `update_time` datetime DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  PRIMARY KEY (`id`),
+  UNIQUE KEY `uk_metric_code` (`code`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE IF NOT EXISTS `semantic_term` (
+  `id` int NOT NULL AUTO_INCREMENT,
+  `term` varchar(128) NOT NULL COMMENT '标准术语或业务黑话',
+  `synonyms` varchar(512) DEFAULT NULL COMMENT '逗号分隔同义词',
+  `metric_code` varchar(64) DEFAULT NULL COMMENT '指向的指标编码',
+  `description` text COMMENT '术语解释（注入 LLM 上下文）',
+  `enabled` tinyint DEFAULT 1,
+  `status` tinyint DEFAULT 1,
+  `create_time` datetime DEFAULT CURRENT_TIMESTAMP,
+  `update_time` datetime DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  PRIMARY KEY (`id`),
+  KEY `idx_term_metric` (`metric_code`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE IF NOT EXISTS `semantic_sql_example` (
+  `id` int NOT NULL AUTO_INCREMENT,
+  `question` varchar(512) NOT NULL COMMENT '典型业务问题',
+  `metric_code` varchar(64) NOT NULL COMMENT '对应指标编码',
+  `intent_json` text COMMENT '结构化问数意图 JSON',
+  `sql_text` longtext NOT NULL COMMENT '已审核参考 SQL',
+  `description` varchar(512) DEFAULT NULL,
+  `enabled` tinyint DEFAULT 1,
+  `status` tinyint DEFAULT 1,
+  `create_time` datetime DEFAULT CURRENT_TIMESTAMP,
+  `update_time` datetime DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  PRIMARY KEY (`id`),
+  KEY `idx_example_metric` (`metric_code`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE IF NOT EXISTS `ask_policy` (
+  `id` int NOT NULL AUTO_INCREMENT,
+  `user_id` int DEFAULT NULL COMMENT '绑定用户 ID（为空则按 role 生效）',
+  `username` varchar(64) DEFAULT NULL COMMENT '冗余用户名',
+  `role` varchar(32) DEFAULT NULL COMMENT '角色 admin/analyst/viewer',
+  `scope_name` varchar(128) DEFAULT NULL COMMENT '策略名称',
+  `store_ids_json` text COMMENT '允许查询的 store_id 列表，空或 ["*"] 表示全部门店',
+  `allowed_metrics_json` text COMMENT '允许查询的 metric code 列表，["*"] 表示全部已发布指标',
+  `denied_columns_json` text COMMENT '禁止展示的敏感列列表',
+  `max_rows` int DEFAULT 1000 COMMENT '单次查询最大返回行数',
+  `enabled` tinyint DEFAULT 1,
+  `status` tinyint DEFAULT 1,
+  `create_time` datetime DEFAULT CURRENT_TIMESTAMP,
+  `update_time` datetime DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  PRIMARY KEY (`id`),
+  KEY `idx_policy_user` (`user_id`),
+  KEY `idx_policy_role` (`role`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE IF NOT EXISTS `ask_session` (
+  `session_id` varchar(64) NOT NULL,
+  `user_id` int DEFAULT NULL,
+  `username` varchar(64) DEFAULT NULL,
+  `title` varchar(128) DEFAULT '新会话',
+  `message_count` int DEFAULT 0,
+  `create_time` datetime DEFAULT CURRENT_TIMESTAMP,
+  `update_time` datetime DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  PRIMARY KEY (`session_id`),
+  KEY `idx_ask_sess_user` (`user_id`, `update_time`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE IF NOT EXISTS `ask_record` (
+  `id` int NOT NULL AUTO_INCREMENT,
+  `session_id` varchar(64) DEFAULT NULL,
+  `user_id` int DEFAULT NULL,
+  `username` varchar(64) DEFAULT NULL,
+  `user_role` varchar(32) DEFAULT NULL,
+  `question` text NOT NULL,
+  `metric_code` varchar(64) DEFAULT NULL,
+  `metric_version` int DEFAULT NULL,
+  `intent_json` text,
+  `final_sql` longtext,
+  `blocked` tinyint DEFAULT 0 COMMENT '1=被权限或SQL守卫拦截',
+  `block_reason` varchar(512) DEFAULT NULL,
+  `row_count` int DEFAULT 0,
+  `elapsed_ms` int DEFAULT 0,
+  `chart_json` text,
+  `summary` text,
+  `response_json` longtext,
+  `create_time` datetime DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (`id`),
+  KEY `idx_ask_user` (`user_id`),
+  KEY `idx_ask_session` (`session_id`),
+  KEY `idx_ask_blocked` (`blocked`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE IF NOT EXISTS `doc_permission` (
+  `id` int NOT NULL AUTO_INCREMENT,
+  `doc_name` varchar(255) NOT NULL COMMENT 'knowledge_docs 下的文件名',
+  `doc_code` varchar(64) DEFAULT NULL COMMENT '制度编号，如 POL-001',
+  `title` varchar(255) DEFAULT NULL COMMENT '制度标题',
+  `category` varchar(64) DEFAULT '业务制度' COMMENT '分类：业务制度/数据规范/财务机密/电力参考',
+  `department` varchar(64) DEFAULT '数据中台' COMMENT '归属部门',
+  `access_level` varchar(32) DEFAULT 'public' COMMENT 'public/internal/confidential',
+  `allowed_roles_json` text COMMENT '允许访问的角色列表 JSON，如 ["admin","analyst","user"]',
+  `version` varchar(32) DEFAULT 'V1.0',
+  `remark` varchar(512) DEFAULT NULL,
+  `status` tinyint DEFAULT 1,
+  `create_time` datetime DEFAULT CURRENT_TIMESTAMP,
+  `update_time` datetime DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  PRIMARY KEY (`id`),
+  UNIQUE KEY `uk_doc_name` (`doc_name`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE IF NOT EXISTS `ask_table_whitelist` (
+  `id` int NOT NULL AUTO_INCREMENT,
+  `datasource_type` varchar(32) DEFAULT 'doris' COMMENT '数据库方言：doris/mysql/postgres/clickhouse/duckdb',
+  `database_name` varchar(128) DEFAULT 'dw_ecommerce',
+  `table_name` varchar(128) NOT NULL,
+  `display_name` varchar(128) DEFAULT NULL COMMENT '中文业务表名',
+  `table_comment` varchar(512) DEFAULT NULL COMMENT '数据库原生表注释',
+  `custom_comment` varchar(512) DEFAULT NULL COMMENT '人工补充表注释（优先于原生注释）',
+  `domain` varchar(64) DEFAULT '电商交易' COMMENT '业务域',
+  `columns_json` longtext COMMENT '字段元数据 JSON: [{name,type,comment,custom_comment,role,enabled}]',
+  `row_scope_col` varchar(64) DEFAULT NULL COMMENT '行级门店隔离列，如 store_id；为空表示仅全门店权限可查',
+  `time_col` varchar(64) DEFAULT NULL COMMENT '默认时间列，如 order_time/refund_time/updated_at',
+  `allowed_roles_json` text COMMENT '允许长尾探索的角色列表 JSON，如 ["admin","analyst"]',
+  `enabled` tinyint DEFAULT 1 COMMENT '是否加入长尾探索白名单',
+  `last_sync_time` datetime DEFAULT NULL,
+  `create_time` datetime DEFAULT CURRENT_TIMESTAMP,
+  `update_time` datetime DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  PRIMARY KEY (`id`),
+  UNIQUE KEY `uk_ds_table` (`datasource_type`, `database_name`, `table_name`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE IF NOT EXISTS `ask_table_relation` (
+  `id` int NOT NULL AUTO_INCREMENT,
+  `left_table` varchar(128) NOT NULL,
+  `left_col` varchar(128) NOT NULL,
+  `right_table` varchar(128) NOT NULL,
+  `right_col` varchar(128) NOT NULL,
+  `join_type` varchar(16) DEFAULT 'LEFT' COMMENT 'LEFT/INNER，作用于新加入的表',
+  `description` varchar(512) DEFAULT NULL COMMENT '关系业务含义',
+  `enabled` tinyint DEFAULT 1,
+  `create_time` datetime DEFAULT CURRENT_TIMESTAMP,
+  `update_time` datetime DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  PRIMARY KEY (`id`),
+  UNIQUE KEY `uk_rel` (`left_table`, `left_col`, `right_table`, `right_col`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+-- ============================================================
+-- 离线数据同步（DataX: MySQL -> Hadoop HDFS / Doris）
+-- ============================================================
+CREATE TABLE IF NOT EXISTS `offline_sync_task` (
+  `id` int NOT NULL AUTO_INCREMENT,
+  `name` varchar(128) NOT NULL,
+  `description` varchar(512) DEFAULT NULL,
+  `source_id` int DEFAULT NULL COMMENT 'data_source.id，为空则用默认 realtime-mysql',
+  `source_db` varchar(128) NOT NULL DEFAULT 'ecommerce',
+  `source_table` varchar(128) NOT NULL,
+  `target_type` varchar(32) NOT NULL DEFAULT 'hdfs' COMMENT 'hdfs / doris',
+  `target_path` varchar(256) NOT NULL COMMENT 'HDFS 目录路径或 Doris 表名',
+  `file_type` varchar(32) DEFAULT 'text' COMMENT 'text / orc / parquet',
+  `write_mode` varchar(32) DEFAULT 'truncate' COMMENT 'truncate / append',
+  `sync_mode` varchar(32) DEFAULT 'full' COMMENT 'full / incremental',
+  `incremental_col` varchar(128) DEFAULT NULL COMMENT '增量字段（如 updated_at / id）',
+  `where_clause` varchar(512) DEFAULT NULL COMMENT '自定义 WHERE 过滤条件',
+  `columns_json` longtext COMMENT '字段映射 JSON: [{src, src_type, dst, dst_type, enabled}]',
+  `channel_num` int DEFAULT 1,
+  `edit_mode` varchar(16) DEFAULT 'wizard' COMMENT 'wizard / json',
+  `datax_json` longtext COMMENT '生成的或手工编辑的 DataX Job JSON',
+  `last_status` varchar(32) DEFAULT 'IDLE',
+  `last_rows` int DEFAULT 0,
+  `last_run_time` datetime DEFAULT NULL,
+  `user_id` int DEFAULT NULL,
+  `username` varchar(64) DEFAULT NULL,
+  `create_time` datetime DEFAULT CURRENT_TIMESTAMP,
+  `update_time` datetime DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  PRIMARY KEY (`id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE IF NOT EXISTS `offline_sync_run` (
+  `id` int NOT NULL AUTO_INCREMENT,
+  `task_id` int NOT NULL,
+  `status` varchar(32) NOT NULL DEFAULT 'RUNNING' COMMENT 'RUNNING / SUCCESS / FAILED',
+  `read_rows` int DEFAULT 0,
+  `write_rows` int DEFAULT 0,
+  `error_rows` int DEFAULT 0,
+  `elapsed_ms` int DEFAULT 0,
+  `output_path` varchar(512) DEFAULT NULL,
+  `datax_json` longtext,
+  `log_text` longtext,
+  `error_msg` text,
+  `trigger_by` varchar(64) DEFAULT 'manual',
+  `start_time` datetime DEFAULT CURRENT_TIMESTAMP,
+  `end_time` datetime DEFAULT NULL,
+  PRIMARY KEY (`id`),
+  KEY `idx_sync_run_task` (`task_id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+-- ============================================================
+-- 数据开发任务（ODS -> DWD -> DWS，支持画布组件拖拽 + SQL 脚本双模式）
+-- ============================================================
+CREATE TABLE IF NOT EXISTS `dev_workspace` (
+  `id` int NOT NULL AUTO_INCREMENT,
+  `name` varchar(128) NOT NULL COMMENT '开发大类名称，如：Hive 离线数仓 / MySQL 业务加工',
+  `description` varchar(512) DEFAULT NULL,
+  `source_id` int DEFAULT NULL COMMENT '绑定 data_source.id（为空表示默认 Doris）',
+  `engine` varchar(32) NOT NULL DEFAULT 'doris' COMMENT 'doris / mysql / hive / mariadb',
+  `database_name` varchar(128) DEFAULT NULL COMMENT '默认库名',
+  `user_id` int DEFAULT NULL,
+  `username` varchar(64) DEFAULT NULL,
+  `create_time` datetime DEFAULT CURRENT_TIMESTAMP,
+  `update_time` datetime DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  PRIMARY KEY (`id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE IF NOT EXISTS `dev_folder` (
+  `id` int NOT NULL AUTO_INCREMENT,
+  `workspace_id` int NOT NULL COMMENT '所属开发大类 ID',
+  `parent_id` int DEFAULT NULL COMMENT '父目录 ID（NULL 表示大类根下的一级目录）',
+  `name` varchar(128) NOT NULL,
+  `sort_order` int DEFAULT 0,
+  `create_time` datetime DEFAULT CURRENT_TIMESTAMP,
+  `update_time` datetime DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  PRIMARY KEY (`id`),
+  KEY `idx_dev_folder_ws` (`workspace_id`, `parent_id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE IF NOT EXISTS `dev_task` (
+  `id` int NOT NULL AUTO_INCREMENT,
+  `workspace_id` int DEFAULT NULL COMMENT '所属开发大类 ID',
+  `folder_id` int DEFAULT NULL COMMENT '所属目录 ID（NULL 表示直接放在大类根下）',
+  `source_id` int DEFAULT NULL COMMENT '绑定的数据源 ID（默认继承大类）',
+  `database_name` varchar(128) DEFAULT NULL COMMENT '默认库名（可覆盖大类库名）',
+  `name` varchar(128) NOT NULL,
+  `layer` varchar(16) NOT NULL DEFAULT 'DWD' COMMENT '兼容字段',
+  `engine` varchar(32) NOT NULL DEFAULT 'doris' COMMENT 'doris / mysql / hive',
+  `edit_mode` varchar(16) NOT NULL DEFAULT 'canvas' COMMENT 'canvas / sql',
+  `description` varchar(512) DEFAULT NULL,
+  `target_table` varchar(128) DEFAULT NULL COMMENT '落表名（如 dwd_order_clean）',
+  `canvas_json` longtext COMMENT '画布节点与连线 JSON: {nodes:[], edges:[]}',
+  `sql_text` longtext COMMENT '画布编译的 SQL 或用户手写 SQL 脚本',
+  `last_status` varchar(32) DEFAULT 'IDLE',
+  `last_rows` int DEFAULT 0,
+  `last_run_time` datetime DEFAULT NULL,
+  `user_id` int DEFAULT NULL,
+  `username` varchar(64) DEFAULT NULL,
+  `create_time` datetime DEFAULT CURRENT_TIMESTAMP,
+  `update_time` datetime DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  PRIMARY KEY (`id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE IF NOT EXISTS `dev_task_run` (
+  `id` int NOT NULL AUTO_INCREMENT,
+  `task_id` int NOT NULL,
+  `workspace_id` int DEFAULT NULL,
+  `engine` varchar(32) DEFAULT 'doris',
+  `task_name` varchar(128) DEFAULT NULL,
+  `status` varchar(32) NOT NULL DEFAULT 'RUNNING',
+  `sql_executed` longtext,
+  `affected_rows` int DEFAULT 0,
+  `preview_json` longtext,
+  `elapsed_ms` int DEFAULT 0,
+  `error_msg` text,
+  `trigger_by` varchar(64) DEFAULT 'manual',
+  `start_time` datetime DEFAULT CURRENT_TIMESTAMP,
+  `end_time` datetime DEFAULT NULL,
+  PRIMARY KEY (`id`),
+  KEY `idx_dev_run_task` (`task_id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+-- ============================================================
+-- 数据开发离线 DAG 编排（独立于模型训练 DAG，支持同步节点 + 开发节点 + DolphinScheduler）
+-- ============================================================
+CREATE TABLE IF NOT EXISTS `data_dag` (
+  `id` int NOT NULL AUTO_INCREMENT,
+  `name` varchar(128) NOT NULL,
+  `description` varchar(512) DEFAULT NULL,
+  `nodes_json` longtext COMMENT '节点 JSON: [{id, type: sync|dev, ref_id, label, x, y}]',
+  `edges_json` longtext COMMENT '边 JSON: [{source, target}]',
+  `schedule_cron` varchar(64) DEFAULT NULL COMMENT '定时 Cron 表达式，如 0 0 2 * * ?',
+  `schedule_enabled` tinyint DEFAULT 0,
+  `scheduler_engine` varchar(32) DEFAULT 'local' COMMENT 'local / dolphinscheduler',
+  `ds_project_code` varchar(64) DEFAULT NULL COMMENT 'DolphinScheduler 项目编码',
+  `ds_process_code` varchar(64) DEFAULT NULL COMMENT 'DolphinScheduler 工作流编码',
+  `last_status` varchar(32) DEFAULT 'IDLE',
+  `last_run_time` datetime DEFAULT NULL,
+  `user_id` int DEFAULT NULL,
+  `username` varchar(64) DEFAULT NULL,
+  `create_time` datetime DEFAULT CURRENT_TIMESTAMP,
+  `update_time` datetime DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  PRIMARY KEY (`id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE IF NOT EXISTS `data_dag_run` (
+  `id` int NOT NULL AUTO_INCREMENT,
+  `dag_id` int NOT NULL,
+  `status` varchar(32) NOT NULL DEFAULT 'RUNNING',
+  `engine` varchar(32) DEFAULT 'local',
+  `ds_instance_id` varchar(64) DEFAULT NULL,
+  `node_states_json` longtext COMMENT '各节点执行状态 JSON',
+  `elapsed_ms` int DEFAULT 0,
+  `error_msg` text,
+  `trigger_by` varchar(64) DEFAULT 'manual',
+  `start_time` datetime DEFAULT CURRENT_TIMESTAMP,
+  `end_time` datetime DEFAULT NULL,
+  PRIMARY KEY (`id`),
+  KEY `idx_data_dag_run` (`dag_id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;

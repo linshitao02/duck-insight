@@ -148,10 +148,23 @@
           <div class="cw-bubble">
             <div v-if="m.role === 'assistant'" class="md" v-html="m.html" />
             <div v-else class="cw-plain">{{ m.content }}</div>
-            <div v-if="m.snippets && m.snippets.length" class="cw-snips">
-              <el-tag v-for="s in m.snippets.slice(0, 4)" :key="s.idx + (s.source || '')" size="small" type="info">
-                {{ s.source }}
-              </el-tag>
+            <div v-if="m.snippets && m.snippets.length" class="cw-cites">
+              <div class="cw-cite-title">原文引用溯源（点击展开原文片段）：</div>
+              <div class="cw-cite-list">
+                <div v-for="(s, si) in m.snippets.slice(0, 4)" :key="(s.chunk_id || s.idx) + (s.source || '')" class="cw-cite-card">
+                  <div class="cw-cite-head" @click="s._open = !s._open">
+                    <span class="cw-cite-ref">[{{ s.ref_no || si + 1 }}]</span>
+                    <strong>{{ s.doc_title || s.source }}</strong>
+                    <span v-if="s.heading" class="cw-cite-meta">· {{ s.heading }}</span>
+                    <span v-if="s.line_start" class="cw-cite-meta">· L{{ s.line_start }}-L{{ s.line_end || s.line_start }}</span>
+                    <el-tag size="small" :type="s.access_level === 'confidential' ? 'danger' : (s.access_level === 'internal' ? 'warning' : 'success')" effect="plain">
+                      {{ s.access_level === 'confidential' ? '机密' : (s.access_level === 'internal' ? '内部' : '公开') }}
+                    </el-tag>
+                    <span class="cw-cite-toggle">{{ s._open ? '收起原文' : '查看原文' }}</span>
+                  </div>
+                  <pre v-if="s._open" class="cw-cite-body">{{ s.text }}</pre>
+                </div>
+              </div>
             </div>
           </div>
         </div>
@@ -245,9 +258,9 @@ const promptId = ref(null)
 const useRag = ref(true)
 
 const presets = [
-  '这次训练里哪个特征对结果影响最大？',
-  '清洗之后还应该留意哪些字段？',
-  '看板上的波动应该先从哪一列查起？'
+  '公司 GMV 默认含不含退款？退款率超过多少会触发预警？',
+  '单笔退款金额超过 5000 元需要谁审批？处理时效是多久？',
+  '直播渠道月度净 GMV 达到 500 万以上的阶梯返点是多少？（机密权限测试）'
 ]
 
 let controller = null
@@ -919,6 +932,16 @@ defineExpose({ bootstrap, focusComposer: () => draft.value })
 .md :deep(th), .md :deep(td) { border: 1px solid var(--line); padding: 4px 6px; }
 
 .cw-snips { margin-top: 8px; display: flex; gap: 5px; flex-wrap: wrap; }
+.cw-cites { margin-top: 10px; border-top: 1px dashed var(--line); padding-top: 8px; }
+.cw-cite-title { font-size: 11px; color: var(--muted); margin-bottom: 6px; font-weight: 600; }
+.cw-cite-list { display: flex; flex-direction: column; gap: 6px; }
+.cw-cite-card { background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 8px; overflow: hidden; }
+.cw-cite-head { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; padding: 6px 10px; font-size: 12px; cursor: pointer; }
+.cw-cite-head:hover { background: #eff6ff; }
+.cw-cite-ref { color: #1d6fd8; font-weight: 700; }
+.cw-cite-meta { color: #64748b; font-size: 11px; }
+.cw-cite-toggle { margin-left: auto; color: #1d6fd8; font-size: 11px; }
+.cw-cite-body { margin: 0; padding: 8px 10px; background: #fff; border-top: 1px solid #e2e8f0; font-size: 12px; line-height: 1.6; white-space: pre-wrap; color: #334155; max-height: 220px; overflow: auto; }
 
 .cw-typing { display: flex; gap: 4px; align-items: center; padding: 6px 2px; }
 .cw-typing i {

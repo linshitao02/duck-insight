@@ -137,6 +137,57 @@ export const ragUpload = (form) => request({ url: '/rag/docs', method: 'post', d
 export const ragDelete = (name) => request({ url: '/rag/docs', method: 'delete', data: { name } })
 export const ragRebuild = () => request({ url: '/rag/rebuild', method: 'post' })
 export const ragAsk = (data) => request({ url: '/rag/ask', method: 'post', data })
+export const ragUpdateDocPermission = (data) => request({ url: '/rag/docs/permission', method: 'put', data })
+
+// 指标口径目录 / 术语 / SQL 示例 / 权限策略
+export const listMetrics = (params) => request({ url: '/metric', params })
+export const saveMetric = (data, id) => id
+  ? request({ url: `/metric/${id}`, method: 'put', data })
+  : request({ url: '/metric', method: 'post', data })
+export const deleteMetric = (id) => request({ url: `/metric/${id}`, method: 'delete' })
+export const publishMetric = (code) => request({ url: `/metric/${encodeURIComponent(code)}/publish`, method: 'post' })
+export const publishAllMetrics = () => request({ url: '/metric/publish-all', method: 'post' })
+export const previewMetric = (code) => request({ url: `/metric/${encodeURIComponent(code)}/preview` })
+
+export const listMetricTerms = () => request({ url: '/metric/terms' })
+export const saveMetricTerm = (data, id) => id
+  ? request({ url: `/metric/terms/${id}`, method: 'put', data })
+  : request({ url: '/metric/terms', method: 'post', data })
+export const deleteMetricTerm = (id) => request({ url: `/metric/terms/${id}`, method: 'delete' })
+
+export const listMetricExamples = () => request({ url: '/metric/examples' })
+export const saveMetricExample = (data, id) => id
+  ? request({ url: `/metric/examples/${id}`, method: 'put', data })
+  : request({ url: '/metric/examples', method: 'post', data })
+export const deleteMetricExample = (id) => request({ url: `/metric/examples/${id}`, method: 'delete' })
+
+export const listAskPolicies = () => request({ url: '/metric/policies' })
+export const listWhitelistTables = (params) => request({ url: '/metric/tables', params })
+export const syncWhitelistTables = () => request({ url: '/metric/tables/sync', method: 'post' })
+export const saveWhitelistTable = (data, id) => id
+  ? request({ url: `/metric/tables/${id}`, method: 'put', data })
+  : request({ url: '/metric/tables', method: 'post', data })
+export const deleteWhitelistTable = (id) => request({ url: `/metric/tables/${id}`, method: 'delete' })
+export const testRetrieveTables = (data) => request({ url: '/metric/tables/retrieve-test', method: 'post', data })
+export const listTableRelations = () => request({ url: '/metric/relations' })
+export const saveTableRelation = (data, id) => id
+  ? request({ url: `/metric/relations/${id}`, method: 'put', data })
+  : request({ url: '/metric/relations', method: 'post', data })
+export const deleteTableRelation = (id) => request({ url: `/metric/relations/${id}`, method: 'delete' })
+export const saveAskPolicy = (data, id) => id
+  ? request({ url: `/metric/policies/${id}`, method: 'put', data })
+  : request({ url: '/metric/policies', method: 'post', data })
+export const deleteAskPolicy = (id) => request({ url: `/metric/policies/${id}`, method: 'delete' })
+
+// Data Agent 智能问数
+export const getAskContext = () => request({ url: '/ask/context' })
+export const askDataAgent = (data) => request({ url: '/ask', method: 'post', data })
+export const listAskHistory = (params) => request({ url: '/ask/history', params })
+export const listAskSessions = (params) => request({ url: '/ask/sessions', params })
+export const createAskSession = (data) => request({ url: '/ask/sessions', method: 'post', data })
+export const getAskSession = (sessionId) => request({ url: `/ask/sessions/${sessionId}` })
+export const renameAskSession = (sessionId, data) => request({ url: `/ask/sessions/${sessionId}`, method: 'put', data })
+export const deleteAskSession = (sessionId) => request({ url: `/ask/sessions/${sessionId}`, method: 'delete' })
 
 export const listChatSessions = (params) => request({ url: '/chat/sessions', params })
 export const createChatSession = (data) => request({ url: '/chat/sessions', method: 'post', data: data || {} })
@@ -217,3 +268,61 @@ export const listDorisRoutineLoads = () => request({ url: '/doris/routine-loads'
 export const createDorisRoutineLoad = (data) => request({ url: '/doris/routine-loads', method: 'post', data })
 export const controlDorisRoutineLoad = (jobName, action) => request({ url: `/doris/routine-loads/${encodeURIComponent(jobName)}/${action}`, method: 'post' })
 export const executeDorisSql = (sql) => request({ url: '/doris/sql/execute', method: 'post', data: { sql } })
+
+// 离线数据同步（DataX -> Hadoop HDFS / Doris）
+export const getOfflineSyncStatus = () => request({ url: '/offline/sync/status' })
+export const listOfflineSourceTables = (params) => request({ url: '/offline/sync/source/tables', params })
+export const getOfflineSourceColumns = (params) => request({ url: '/offline/sync/source/columns', params })
+export const getOfflineTypeOptions = (params) => request({ url: '/offline/sync/type-options', params })
+export const previewOfflineDataxJson = (data) => request({ url: '/offline/sync/preview-json', method: 'post', data })
+export const listOfflineSyncTasks = () => request({ url: '/offline/sync/tasks' })
+export const saveOfflineSyncTask = (data, id) => id
+  ? request({ url: `/offline/sync/tasks/${id}`, method: 'put', data })
+  : request({ url: '/offline/sync/tasks', method: 'post', data })
+export const deleteOfflineSyncTask = (id) => request({ url: `/offline/sync/tasks/${id}`, method: 'delete' })
+export const runOfflineSyncTask = (id) => request({ url: `/offline/sync/tasks/${id}/run`, method: 'post', timeout: 240000 })
+export const listOfflineSyncRuns = (params) => request({ url: '/offline/sync/runs', params })
+export const listHdfsDir = (path = '/warehouse') => request({ url: '/offline/sync/hdfs/ls', params: { path } })
+export const previewHdfsFile = (path) => request({ url: '/offline/sync/hdfs/preview', params: { path } })
+
+// 数据开发（开发大类 -> 二级目录树 -> 画布拖拽 + SQL 脚本，多引擎支持）
+export const listDevWorkspaces = () => request({ url: '/dev/workspaces' })
+export const saveDevWorkspace = (data, id) => id
+  ? request({ url: `/dev/workspaces/${id}`, method: 'put', data })
+  : request({ url: '/dev/workspaces', method: 'post', data })
+export const deleteDevWorkspace = (id) => request({ url: `/dev/workspaces/${id}`, method: 'delete' })
+export const listDevFolders = (workspace_id) => request({ url: '/dev/folders', params: { workspace_id } })
+export const saveDevFolder = (data, id) => id
+  ? request({ url: `/dev/folders/${id}`, method: 'put', data })
+  : request({ url: '/dev/folders', method: 'post', data })
+export const deleteDevFolder = (id) => request({ url: `/dev/folders/${id}`, method: 'delete' })
+export const listDevDatabases = (params) => request({ url: '/dev/databases', params })
+export const listDevTables = (params) => request({ url: '/dev/tables', params })
+export const getDevTableColumns = (table, params) => request({ url: `/dev/tables/${encodeURIComponent(table)}/columns`, params })
+export const compileDevCanvas = (data) => request({ url: '/dev/compile', method: 'post', data })
+export const listDevTasks = (params) => request({ url: '/dev/tasks', params })
+export const saveDevTask = (data, id) => id
+  ? request({ url: `/dev/tasks/${id}`, method: 'put', data })
+  : request({ url: '/dev/tasks', method: 'post', data })
+export const moveDevTask = (id, folder_id) => request({ url: `/dev/tasks/${id}/move`, method: 'put', data: { folder_id } })
+export const deleteDevTask = (id) => request({ url: `/dev/tasks/${id}`, method: 'delete' })
+export const runDevTask = (id, data = {}) => request({ url: `/dev/tasks/${id}/run`, method: 'post', data, timeout: 180000 })
+export const listDevRuns = (params) => request({ url: '/dev/runs', params })
+
+// 数据开发运维中心（对齐 Taier 运维中心）
+export const getDevOpsOverview = () => request({ url: '/dev/ops/overview' })
+export const listDevOpsInstances = (params) => request({ url: '/dev/ops/instances', params })
+export const listDevOpsTasks = (params) => request({ url: '/dev/ops/tasks', params })
+export const rerunDevOpsTask = (data) => request({ url: '/dev/ops/rerun', method: 'post', data, timeout: 300000 })
+
+// 数据开发离线 DAG 编排（独立于模型训练 DAG，支持同步节点 + 开发节点 + DolphinScheduler）
+export const getDataDagStatus = () => request({ url: '/dev/dags/status' })
+export const getDataDagCatalog = () => request({ url: '/dev/dags/catalog' })
+export const listDataDags = () => request({ url: '/dev/dags' })
+export const saveDataDag = (data, id) => id
+  ? request({ url: `/dev/dags/${id}`, method: 'put', data })
+  : request({ url: '/dev/dags', method: 'post', data })
+export const deleteDataDag = (id) => request({ url: `/dev/dags/${id}`, method: 'delete' })
+export const runDataDag = (id) => request({ url: `/dev/dags/${id}/run`, method: 'post', timeout: 300000 })
+export const pushDataDagToDs = (id) => request({ url: `/dev/dags/${id}/push-ds`, method: 'post', timeout: 60000 })
+export const listDataDagRuns = (params) => request({ url: '/dev/dags/runs', params })

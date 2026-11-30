@@ -1,0 +1,131 @@
+# -*- coding: utf-8 -*-
+"""数据开发 DAG 编排 API（独立于模型训练 DAG，支持同步节点 + 开发节点 + DolphinScheduler）。"""
+from flask import Blueprint, g, request
+
+import os
+
+from services import data_dag_service, data_dev_service, dolphinscheduler_service, offline_sync_service
+from utils.auth import login_required
+from utils.response import fail, ok
+
+data_dag_bp = Blueprint("data_dag", __name__, url_prefix="/api/dev/dags")
+DS_CALLBACK_TOKEN = os.environ.get("DS_CALLBACK_TOKEN") or "duck-ds-callback-2026"
+
+
+def _user():
+    return dict(getattr(g, "user", {}) or {})
+
+
+@data_dag_bp.route("/status", methods=["GET"])
+@login_required
+def ds_status():
+    return ok({
+        "dolphinscheduler": dolphinscheduler_service.status(),
+        **offline_sync_service.cluster_status(),
+    })
+
+
+@data_dag_bp.route("/catalog", methods=["GET"])
+@login_required
+def node_catalog():
+    """返回可拖入数据开发 DAG 画布的任务库（离线同步任务 + 数据开发任务）。"""
+    sync_tasks = [
+        {"ref_id": t["id"], "type": "sync", "label": t["name"], "sub": f"DataX · {t['source_table']} -> {t['target_type'].upper()}"}
+        for t in offline_sync_service.list_tasks()
+    ]
+    dev_tasks = [
+        {
+            "ref_id": t["id"],
+            "type": "dev",
+            "label": t["name"],
+            "workspace_id": t.get("workspace_id"),
+            "workspace_name": t.get("workspace_name") or "默认空间",
+            "engine": (t.get("engine") or "doris").upper(),
+            "sub": f"{t.get('workspace_name') or '默认'} · {(t.get('engine') or 'doris').upper()} · {t.get('target_table') or t['edit_mode']}",
+        }
+        for t in data_dev_service.list_tasks()
+    ]
+    return ok({"sync_tasks": sync_tasks, "dev_tasks": dev_tasks})
+
+
+@data_dag_bp.route("", methods=["GET"])
+@login_required
+def dag_list():
+    return ok(data_dag_service.list_dags())
+
+
+@data_dag_bp.route("", methods=["POST"])
+@login_required
+def dag_create():
+    body = request.get_json(silent=True) or {}
+    try:
+        return ok(data_dag_service.save_dag(body, user=_user()), "已创建数据开发 DAG")
+    except Exception as e:
+        return fail(str(e))
+
+
+@data_dag_bp.route("/<int:did>", methods=["PUT"])
+@login_required
+def dag_update(did):
+    body = request.get_json(silent=True) or {}
+    try:
+        return ok(data_dag_service.save_dag(body, user=_user(), dag_id=did), "已更新数据开发 DAG")
+    except Exception as e:
+        return fail(str(e))
+
+
+@data_dag_bp.route("/<int:did>", methods=["DELETE"])
+@login_required
+def dag_delete(did):
+    data_dag_service.delete_dag(did)
+    return ok(message="已删除数据开发 DAG")
+
+
+@data_dag_bp.route("/<int:did>/run", methods=["POST"])
+@login_required
+def dag_run(did):
+    try:
+        res = data_dag_service.run_dag(did, trigger_by=_user().get("username") or "manual")
+        return ok(res, "DAG 执行完成" if res.get("status") == "SUCCESS" else "DAG 执行失败")
+    except Exception as e:
+        return fail(str(e))
+
+
+@data_dag_bp.route("/<int:did>/push-ds", methods=["POST"])
+@login_required
+def dag_push_ds(did):
+    try:
+        res = data_dag_service.push_to_dolphinscheduler(did)
+        return ok(res, "已推送并上线至 DolphinScheduler")
+    except Exception as e:
+        return fail(str(e))
+
+
+@data_dag_bp.route("/runs", methods=["GET"])
+@login_required
+def run_list():
+    did = request.args.get("dag_id", type=int)
+    limit = request.args.get("limit", 30, type=int)
+    return ok(data_dag_service.list_runs(dag_id=did, limit=limit))
+
+
+@data_dag_bp.route("/ds-callback/<node_type>/<int:ref_id>", methods=["POST"])
+def ds_callback_execute(node_type, ref_id):
+    """供 DolphinScheduler Worker Shell 节点回调执行真实的离线同步或数据开发任务。"""
+    tok = request.headers.get("X-DS-Callback-Token") or request.args.get("token") or ""
+    if tok != DS_CALLBACK_TOKEN:
+        return fail("非法回调令牌", code=403, http_status=403)
+    try:
+        if node_type == "sync":
+            res = offline_sync_service.run_sync_task(ref_id, trigger_by="dolphinscheduler")
+            if res.get("status") != "SUCCESS":
+                return fail(res.get("error_msg") or "离线同步失败", code=500, http_status=500)
+            return ok({"run_id": res.get("id"), "status": res.get("status"), "write_rows": res.get("write_rows")})
+        if node_type == "dev":
+            res = data_dev_service.run_task(ref_id, trigger_by="dolphinscheduler")
+            if res.get("status") != "SUCCESS":
+                return fail(res.get("error_msg") or "数据开发执行失败", code=500, http_status=500)
+            return ok({"run_id": res.get("id"), "status": res.get("status"), "affected_rows": res.get("affected_rows")})
+        return fail(f"不支持的节点类型: {node_type}", code=400, http_status=400)
+    except Exception as e:
+        return fail(str(e), code=500, http_status=500)

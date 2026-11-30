@@ -1,54 +1,65 @@
 <template>
-  <el-container class="shell">
-    <el-aside v-if="!flush" width="240px" class="aside">
-      <div class="brand">
+  <el-container class="shell" direction="vertical">
+    <!-- 顶部一级分类导航栏（对齐中台双层导航风格） -->
+    <el-header v-if="!flush" class="top-nav">
+      <div class="top-brand" @click="router.push('/dashboard')">
         <img class="logo" src="/duck.png?v=insight" alt="Duck Insight" />
-        <div>
-          <strong>Duck Insight</strong>
-          <em>数据分析工作台</em>
-        </div>
+        <strong>Duck Insight</strong>
       </div>
-      <el-menu
-        :default-active="activeMenu"
-        router
-        class="side-menu"
-        background-color="transparent"
-        text-color="#475569"
-        active-text-color="#1d6fd8"
-      >
-        <template v-for="group in menuGroups" :key="group.name">
-          <div class="menu-group">{{ group.name }}</div>
-          <el-menu-item v-for="item in group.items" :key="item.path" :index="'/' + item.path">
+
+      <nav class="top-tabs">
+        <button
+          v-for="g in menuGroups"
+          :key="g.name"
+          class="top-tab"
+          :class="{ active: activeGroup === g.name }"
+          @click="selectGroup(g)"
+        >
+          {{ g.name }}
+        </button>
+      </nav>
+
+      <div class="top-right">
+        <el-dropdown @command="onCmd">
+          <span class="who">
+            <span class="avatar">{{ (userStore.user.nickname || userStore.user.username || 'U').slice(0, 1) }}</span>
+            {{ userStore.user.nickname || userStore.user.username }}
+          </span>
+          <template #dropdown>
+            <el-dropdown-menu>
+              <el-dropdown-item command="logout">退出登录</el-dropdown-item>
+            </el-dropdown-menu>
+          </template>
+        </el-dropdown>
+      </div>
+    </el-header>
+
+    <el-container class="body-shell">
+      <!-- 左侧联动二级侧栏：随顶部一级分类切换 -->
+      <el-aside v-if="!flush" width="208px" class="aside">
+        <div class="group-header">
+          <span>{{ activeGroup }}</span>
+        </div>
+        <el-menu
+          :default-active="activeMenu"
+          router
+          class="side-menu"
+          background-color="transparent"
+          text-color="#475569"
+          active-text-color="#1d6fd8"
+        >
+          <el-menu-item v-for="item in currentGroupItems" :key="item.path" :index="'/' + item.path">
             <el-icon><component :is="item.meta.icon" /></el-icon>
             <span>{{ item.meta.title }}</span>
           </el-menu-item>
-        </template>
-      </el-menu>
-    </el-aside>
-    <el-container class="workspace">
-      <el-header v-if="!flush" class="header">
-        <el-breadcrumb separator="/">
-          <el-breadcrumb-item :to="{ path: '/' }">首页</el-breadcrumb-item>
-          <el-breadcrumb-item>{{ route.meta.title }}</el-breadcrumb-item>
-        </el-breadcrumb>
-        <div class="right">
-          <el-dropdown @command="onCmd">
-            <span class="who">
-              <span class="avatar">{{ (userStore.user.nickname || userStore.user.username || 'U').slice(0, 1) }}</span>
-              {{ userStore.user.nickname || userStore.user.username }}
-            </span>
-            <template #dropdown>
-              <el-dropdown-menu>
-                <el-dropdown-item command="logout">退出登录</el-dropdown-item>
-              </el-dropdown-menu>
-            </template>
-          </el-dropdown>
-        </div>
-      </el-header>
+        </el-menu>
+      </el-aside>
+
       <el-main class="main" :class="{ flush: route.meta.flush }">
         <router-view />
       </el-main>
     </el-container>
+
     <!-- 全局右下角智能问答悬浮入口 -->
     <AiChat v-if="!flush" />
   </el-container>
@@ -67,13 +78,23 @@ const router = useRouter()
 const userStore = useUserStore()
 
 const flush = computed(() => !!route.meta.flush)
+
+const GROUP_ORDER = ['总览', '数据接入', '数据开发', '数据资产', '模型实验', '智能体', '系统管理']
+
 const activeMenu = computed(() => {
   const p = route.path
+  if (p.startsWith('/offline/sync')) return '/offline/sync'
+  if (p.startsWith('/dev/tasks')) return '/dev/tasks'
+  if (p.startsWith('/dev/dag')) return '/dev/dag'
   if (p.startsWith('/insight')) return '/insight'
   if (p.startsWith('/train')) return '/train'
+  if (p.startsWith('/predict/records')) return '/predict/records'
+  if (p.startsWith('/predict')) return '/predict'
   if (p.startsWith('/clean')) return '/clean'
   if (p.startsWith('/datasource')) return '/datasource'
   if (p.startsWith('/dataset')) return '/dataset'
+  if (p.startsWith('/metrics')) return '/metrics'
+  if (p.startsWith('/ask')) return '/ask'
   if (p.startsWith('/realtime/tasks')) return '/realtime/tasks'
   if (p.startsWith('/realtime/ops')) return '/realtime/ops'
   if (p.startsWith('/realtime/topics')) return '/realtime/topics'
@@ -82,8 +103,6 @@ const activeMenu = computed(() => {
   if (p.startsWith('/bi')) return '/bi'
   return p
 })
-
-const GROUP_ORDER = ['决策运营', '数据资产', '实时同步', '模型实验', '智能体', '系统']
 
 const menus = computed(() => {
   const root = router.getRoutes().find(r => r.path === '/')
@@ -109,6 +128,23 @@ const menuGroups = computed(() => {
   return ordered
 })
 
+const activeGroup = computed(() => {
+  if (route.meta?.group) return route.meta.group
+  const hit = menus.value.find(m => ('/' + m.path) === activeMenu.value)
+  return hit?.meta?.group || menuGroups.value[0]?.name || '总览'
+})
+
+const currentGroupItems = computed(() => {
+  const g = menuGroups.value.find(x => x.name === activeGroup.value)
+  return g ? g.items : []
+})
+
+const selectGroup = (g) => {
+  if (g.items && g.items.length) {
+    router.push('/' + g.items[0].path)
+  }
+}
+
 const onCmd = (cmd) => {
   if (cmd === 'logout') {
     userStore.logout()
@@ -124,87 +160,81 @@ onMounted(async () => {
 </script>
 
 <style scoped>
-.shell { height: 100vh; background: var(--bg); }
+.shell { height: 100vh; background: var(--bg); overflow: hidden; }
 
-.aside {
-  background: var(--panel);
-  border-right: 1px solid var(--line);
+.top-nav {
+  height: 54px !important;
   display: flex;
-  flex-direction: column;
-}
-
-.brand {
-  display: flex;
-  gap: 12px;
   align-items: center;
-  padding: 20px 18px 16px;
+  gap: 20px;
+  padding: 0 20px;
+  background: var(--panel);
   border-bottom: 1px solid var(--line);
-}
-
-.logo {
-  width: 38px;
-  height: 38px;
-  border-radius: 10px;
-  object-fit: cover;
   flex: none;
 }
 
-.brand strong {
-  display: block;
+.top-brand {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  cursor: pointer;
+  flex: none;
+  min-width: 172px;
+}
+
+.logo {
+  width: 32px;
+  height: 32px;
+  border-radius: 8px;
+  object-fit: cover;
+}
+
+.top-brand strong {
   font-size: 15px;
   color: var(--text);
   letter-spacing: -0.02em;
 }
 
-.brand em {
-  font-style: normal;
-  color: var(--muted);
-  font-size: 12px;
-}
-
-.side-menu {
-  flex: 1;
-  padding: 10px 8px 18px;
-  border-right: none !important;
-  overflow: auto;
-}
-
-.menu-group {
-  margin: 12px 10px 4px;
-  font-size: 11px;
-  letter-spacing: 0.12em;
-  color: #94a3b8;
-  font-weight: 600;
-}
-
-.side-menu :deep(.el-menu-item) {
-  border-radius: 8px;
-  margin: 2px 0;
-  height: 44px;
-}
-
-.side-menu :deep(.el-menu-item.is-active) {
-  background: var(--accent-soft) !important;
-  font-weight: 600;
-}
-
-.side-menu :deep(.el-menu-item:hover) {
-  background: var(--bg-2) !important;
-}
-
-.workspace { background: var(--bg); }
-
-.header {
+.top-tabs {
   display: flex;
-  justify-content: space-between;
   align-items: center;
-  height: 56px !important;
-  padding: 0 22px;
-  background: var(--panel);
-  border-bottom: 1px solid var(--line);
+  gap: 2px;
+  flex: 1;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.top-tabs::-webkit-scrollbar { display: none; }
+
+.top-tab {
+  border: none;
+  background: transparent;
+  color: #475569;
+  font-size: 14px;
+  font-weight: 500;
+  padding: 6px 12px;
+  border-radius: 8px;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: all 0.15s;
 }
 
-.right { display: flex; gap: 14px; align-items: center; }
+.top-tab:hover {
+  background: #f1f5f9;
+  color: #1e293b;
+}
+
+.top-tab.active {
+  background: #eff6ff;
+  color: #1d6fd8;
+  font-weight: 600;
+}
+
+.top-right {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex: none;
+}
 
 .who {
   display: inline-flex;
@@ -212,7 +242,7 @@ onMounted(async () => {
   gap: 8px;
   color: var(--text);
   cursor: pointer;
-  font-size: 14px;
+  font-size: 13px;
   font-weight: 500;
 }
 
@@ -228,12 +258,59 @@ onMounted(async () => {
   font-weight: 700;
 }
 
+.body-shell {
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.aside {
+  background: var(--panel);
+  border-right: 1px solid var(--line);
+  display: flex;
+  flex-direction: column;
+  padding: 12px 10px;
+}
+
+.group-header {
+  font-size: 13px;
+  font-weight: 700;
+  color: #0f172a;
+  padding: 6px 12px 12px;
+  border-bottom: 1px solid var(--line);
+  margin-bottom: 8px;
+}
+
+.side-menu {
+  flex: 1;
+  border-right: none !important;
+  overflow: auto;
+}
+
+.side-menu :deep(.el-menu-item) {
+  border-radius: 8px;
+  margin: 3px 0;
+  height: 40px;
+  font-size: 13px;
+}
+
+.side-menu :deep(.el-menu-item.is-active) {
+  background: #eff6ff !important;
+  color: #1d6fd8 !important;
+  font-weight: 600;
+}
+
+.side-menu :deep(.el-menu-item:hover) {
+  background: #f8fafc !important;
+}
+
 .main {
   background:
-    radial-gradient(900px 420px at 100% 0%, rgba(29, 111, 216, 0.07), transparent 55%),
-    radial-gradient(700px 360px at 0% 100%, rgba(15, 118, 110, 0.05), transparent 50%),
+    radial-gradient(900px 420px at 100% 0%, rgba(29, 111, 216, 0.06), transparent 55%),
+    radial-gradient(700px 360px at 0% 100%, rgba(15, 118, 110, 0.04), transparent 50%),
     var(--bg);
-  padding: 20px 22px 28px;
+  padding: 18px 20px 26px;
+  overflow: auto;
 }
 
 .main.flush {

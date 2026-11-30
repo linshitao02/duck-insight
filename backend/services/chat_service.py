@@ -668,10 +668,19 @@ def build_messages(session, question, history, snippets, memories, prompt_conten
     短期记忆 = history 原文；中长期 = 会话摘要；长期 = 跨会话记忆。
     prompt_content: 用户在本会话显式选择的提示词模板（未填充），占位符在此替换。
     """
-    rag_block = "\n\n".join(
-        f"[{s.get('source')}#{s.get('idx', 0)}] {(s.get('text') or '')[:RAG_SNIPPET_CHARS]}"
-        for s in snippets
-    )
+    rag_lines = []
+    for idx, s in enumerate(snippets or [], 1):
+        ref = s.get("ref_no") or idx
+        title = s.get("doc_title") or s.get("source")
+        code = f"({s.get('doc_code')})" if s.get("doc_code") else ""
+        heading = s.get("heading") or "正文"
+        l1 = s.get("line_start") or 1
+        l2 = s.get("line_end") or l1
+        rag_lines.append(
+            f"[{ref}] 《{title}》{code} · 文件:{s.get('source')} · 章节:{heading} · 行号:L{l1}-L{l2}\n"
+            f"{(s.get('text') or '')[:RAG_SNIPPET_CHARS]}"
+        )
+    rag_block = "\n\n".join(rag_lines)
     if not rag_block:
         # 只陈述事实，不附带策略：召回为空时怎么答由提示词决定
         rag_block = "（本次未检索到相关片段）"
@@ -704,7 +713,10 @@ def build_messages(session, question, history, snippets, memories, prompt_conten
         parts.append("【长期记忆】（来自以往会话，仅供参考）\n" + "\n".join(lines))
 
     if not inline_context:
-        parts.append("【知识库召回片段】（优先依据，引用请标注文件名）\n" + rag_block)
+        parts.append(
+            "【制度/知识库召回原文】（回答制度或规范问题时必须严格依据以下原文，并在对应结论句末标注引用编号如 [1]、[2]，严禁编造原文未提及的条款或数字）\n"
+            + rag_block
+        )
 
     messages = [{"role": "system", "content": "\n\n".join(p for p in parts if p)}]
     messages.extend(history)
@@ -759,11 +771,20 @@ def prepare_turn(sid, question, llm_config_id=_UNSET, prompt_id=_UNSET, use_rag=
     else:
         use_rag_flag = int(bool(use_rag))
     snippets = []
+    denied_count = 0
+    denied_levels = []
+    access_blocked = False
     if use_rag_flag:
         try:
-            snippets = get_rag_service().search(question, top_k=RAG_TOP_K)
+            res = get_rag_service().search(question, top_k=RAG_TOP_K, user=user, return_meta=True)
+            snippets = res.get("snippets") or []
+            denied_count = int(res.get("denied_count") or 0)
+            denied_levels = res.get("denied_levels") or []
+            access_blocked = bool(res.get("access_blocked"))
         except Exception:
             snippets = []
+
+    access_blocked = bool(use_rag_flag and (access_blocked or (len(snippets) == 0 and denied_count > 0)))
 
     try:
         memories = retrieve_memories(question, exclude_session=sid, user=user)
@@ -782,10 +803,37 @@ def prepare_turn(sid, question, llm_config_id=_UNSET, prompt_id=_UNSET, use_rag=
         "messages": messages,
         "cfg": cfg,
         "snippets": snippets,
+        "denied_count": denied_count,
+        "denied_levels": denied_levels,
+        "access_blocked": access_blocked,
         "memories": memories,
         "first_turn": first_turn,
         "use_rag": use_rag_flag,
     }
+
+
+def _blocked_doc_answer(denied_levels, user):
+    role = (user or {}).get("role") or "user"
+    lv_map = {"confidential": "机密（confidential）", "internal": "内部（internal）"}
+    lv_text = "、".join(lv_map.get(x, x) for x in (denied_levels or ["受限"]))
+    return (
+        f"权限拦截：您的问题命中了【{lv_text}】级别的制度文档，当前账号角色（`{role}`）无权查阅该文档内容。"
+        "系统已自动过滤受限原文，未向模型注入任何机密片段。如需查阅，请联系管理员审批相应权限。"
+    )
+
+
+def _fallback_cited_answer(snippets):
+    """当未配置 LLM API Key 时，基于已授权原文片段生成可追溯的摘录回答。"""
+    lines = ["（当前未配置在线 LLM 密钥，以下直接返回已授权制度文档的原文摘录与溯源引用：）\n"]
+    for idx, s in enumerate(snippets or [], 1):
+        ref = s.get("ref_no") or idx
+        title = s.get("doc_title") or s.get("source")
+        heading = s.get("heading") or "正文"
+        l1 = s.get("line_start") or 1
+        l2 = s.get("line_end") or l1
+        excerpt = (s.get("text") or "").strip().replace("\n", " ")[:220]
+        lines.append(f"- 根据《{title}》「{heading}」（L{l1}-L{l2}）：{excerpt} [{ref}]")
+    return "\n".join(lines)
 
 
 def _finish_turn(sid, prepared, answer, user=None):
@@ -804,6 +852,9 @@ def _finish_turn(sid, prepared, answer, user=None):
         "session": session,
         "answer": answer,
         "snippets": prepared["snippets"],
+        "access_blocked": prepared.get("access_blocked", False),
+        "denied_count": prepared.get("denied_count", 0),
+        "denied_levels": prepared.get("denied_levels", []),
         "memories": [
             {"id": m.get("id"), "kind": m.get("kind"), "content": m.get("content")}
             for m in prepared["memories"]
@@ -819,6 +870,8 @@ def ask_stream(sid, question, llm_config_id=_UNSET, prompt_id=_UNSET, use_rag=_U
         "type": "start",
         "session_id": sid,
         "snippets": prepared["snippets"],
+        "access_blocked": prepared.get("access_blocked", False),
+        "denied_count": prepared.get("denied_count", 0),
         "memories": [
             {"id": m.get("id"), "kind": m.get("kind"), "content": m.get("content")}
             for m in prepared["memories"]
@@ -826,17 +879,31 @@ def ask_stream(sid, question, llm_config_id=_UNSET, prompt_id=_UNSET, use_rag=_U
         "has_summary": bool((prepared["session"].get("summary") or "").strip()),
     }
 
+    if prepared.get("access_blocked"):
+        blocked_text = _blocked_doc_answer(prepared.get("denied_levels"), user)
+        yield {"type": "delta", "content": blocked_text}
+        result = _finish_turn(sid, prepared, blocked_text, user)
+        yield {"type": "done", **result}
+        return
+
     acc = []
     think_len = 0
-    for kind, text in LLMService.stream_chat(prepared["messages"], prepared["cfg"]):
-        if kind == "thinking":
-            think_len += len(text)
-            yield {"type": "thinking", "length": think_len, "text": text}
-            continue
-        acc.append(text)
-        yield {"type": "delta", "content": text}
+    try:
+        for kind, text in LLMService.stream_chat(prepared["messages"], prepared["cfg"]):
+            if kind == "thinking":
+                think_len += len(text)
+                yield {"type": "thinking", "length": think_len, "text": text}
+                continue
+            acc.append(text)
+            yield {"type": "delta", "content": text}
+        answer = "".join(acc)
+    except Exception:
+        if prepared["snippets"]:
+            answer = _fallback_cited_answer(prepared["snippets"])
+            yield {"type": "delta", "content": answer}
+        else:
+            raise
 
-    answer = "".join(acc)
     cleaned = _after_think(answer)
     if cleaned and cleaned != answer.strip():
         # 少数模型仍会把推理写进正文，通知前端整体替换
@@ -852,7 +919,16 @@ def ask_stream(sid, question, llm_config_id=_UNSET, prompt_id=_UNSET, use_rag=_U
 def ask(sid, question, llm_config_id=_UNSET, prompt_id=_UNSET, use_rag=_UNSET, user=None):
     """非流式问答（接口兼容 / 兜底）。"""
     prepared = prepare_turn(sid, question, llm_config_id, prompt_id, use_rag, user)
-    answer = LLMService.chat_complete(prepared["messages"], prepared["cfg"])
+    if prepared.get("access_blocked"):
+        answer = _blocked_doc_answer(prepared.get("denied_levels"), user)
+        return _finish_turn(sid, prepared, answer, user)
+    try:
+        answer = LLMService.chat_complete(prepared["messages"], prepared["cfg"])
+    except Exception:
+        if prepared["snippets"]:
+            answer = _fallback_cited_answer(prepared["snippets"])
+        else:
+            raise
     result = _finish_turn(sid, prepared, answer, user)
     me = _ctx_user(user)
     _spawn_post_turn(sid, me.get("id"), me.get("username"), int(result["session"].get("message_count") or 0))

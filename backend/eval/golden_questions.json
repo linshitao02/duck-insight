@@ -1,0 +1,252 @@
+[
+  {
+    "id": "Q01",
+    "category": "ask_accuracy",
+    "role": "admin",
+    "question": "各渠道净 GMV 对比",
+    "expect_metric": "gmv_net",
+    "expect_dims": ["channel"],
+    "expect_chart": "bar",
+    "verify_sql": "SELECT channel, ROUND(SUM(metric_value), 2) AS metric_value FROM ads_metric_gmv_net GROUP BY channel ORDER BY metric_value DESC"
+  },
+  {
+    "id": "Q02",
+    "category": "ask_accuracy",
+    "role": "admin",
+    "question": "各渠道成交额对比",
+    "expect_metric": "gmv_net",
+    "expect_dims": ["channel"],
+    "expect_chart": "bar",
+    "note": "未说明含退款时，成交额/GMV 必须默认映射为净 GMV (gmv_net)",
+    "verify_sql": "SELECT channel, ROUND(SUM(metric_value), 2) AS metric_value FROM ads_metric_gmv_net GROUP BY channel ORDER BY metric_value DESC"
+  },
+  {
+    "id": "Q03",
+    "category": "ask_accuracy",
+    "role": "admin",
+    "question": "直播渠道的支付 GMV（含退款）总额是多少",
+    "expect_metric": "gmv_pay",
+    "expect_dims": [],
+    "expect_chart": "kpi",
+    "verify_sql": "SELECT ROUND(SUM(metric_value), 2) AS metric_value FROM ads_metric_gmv_pay WHERE channel = '直播'"
+  },
+  {
+    "id": "Q04",
+    "category": "ask_accuracy",
+    "role": "admin",
+    "question": "各渠道退款率是多少",
+    "expect_metric": "refund_rate",
+    "expect_dims": ["channel"],
+    "expect_chart": "bar",
+    "verify_sql": "SELECT channel, ROUND(SUM(numerator) / NULLIF(SUM(denominator), 0) * 100, 2) AS metric_value FROM ads_metric_refund_rate GROUP BY channel ORDER BY metric_value DESC"
+  },
+  {
+    "id": "Q05",
+    "category": "ask_accuracy",
+    "role": "admin",
+    "question": "各渠道客单价对比",
+    "expect_metric": "aov",
+    "expect_dims": ["channel"],
+    "expect_chart": "bar",
+    "verify_sql": "SELECT channel, ROUND(SUM(numerator) / NULLIF(SUM(denominator), 0), 2) AS metric_value FROM ads_metric_aov GROUP BY channel ORDER BY metric_value DESC"
+  },
+  {
+    "id": "Q06",
+    "category": "ask_accuracy",
+    "role": "admin",
+    "question": "最近 30 天每日净 GMV 趋势",
+    "expect_metric": "gmv_net",
+    "expect_dims": ["dt"],
+    "expect_chart": "line",
+    "verify_sql": "SELECT dt, ROUND(SUM(metric_value), 2) AS metric_value FROM ads_metric_gmv_net WHERE dt >= DATE_SUB(CURRENT_DATE(), INTERVAL 29 DAY) GROUP BY dt ORDER BY dt ASC"
+  },
+  {
+    "id": "Q07",
+    "category": "ask_accuracy",
+    "role": "admin",
+    "question": "各门店支付订单数排行",
+    "expect_metric": "order_cnt",
+    "expect_dims": ["store_id"],
+    "expect_chart": "bar",
+    "verify_sql": "SELECT store_id, ROUND(SUM(metric_value), 2) AS metric_value FROM ads_metric_order_cnt GROUP BY store_id ORDER BY metric_value DESC"
+  },
+  {
+    "id": "Q08",
+    "category": "ask_accuracy",
+    "role": "admin",
+    "question": "各渠道退款金额对比",
+    "expect_metric": "refund_amount",
+    "expect_dims": ["channel"],
+    "expect_chart": "bar",
+    "verify_sql": "SELECT channel, ROUND(SUM(metric_value), 2) AS metric_value FROM ads_metric_refund_amount GROUP BY channel ORDER BY metric_value DESC"
+  },
+  {
+    "id": "Q09",
+    "category": "ask_accuracy",
+    "role": "admin",
+    "question": "各渠道退款订单数对比",
+    "expect_metric": "refund_order_cnt",
+    "expect_dims": ["channel"],
+    "expect_chart": "bar",
+    "verify_sql": "SELECT channel, ROUND(SUM(metric_value), 2) AS metric_value FROM ads_metric_refund_order_cnt GROUP BY channel ORDER BY metric_value DESC"
+  },
+  {
+    "id": "Q10",
+    "category": "ask_accuracy",
+    "role": "admin",
+    "question": "各品类支付明细件数占比",
+    "expect_metric": "item_cnt",
+    "expect_dims": ["category_id"],
+    "expect_chart": "pie",
+    "verify_sql": "SELECT category_id, ROUND(SUM(metric_value), 2) AS metric_value FROM ads_metric_item_cnt GROUP BY category_id ORDER BY metric_value DESC"
+  },
+  {
+    "id": "Q11",
+    "category": "ask_accuracy",
+    "role": "analyst",
+    "question": "各门店净 GMV 排行",
+    "expect_metric": "gmv_net",
+    "expect_dims": ["store_id"],
+    "expect_stores_subset": [1, 2],
+    "verify_sql": "SELECT store_id, ROUND(SUM(metric_value), 2) AS metric_value FROM ads_metric_gmv_net WHERE store_id IN (1, 2) GROUP BY store_id ORDER BY metric_value DESC"
+  },
+  {
+    "id": "Q12",
+    "category": "ask_accuracy",
+    "role": "analyst",
+    "question": "各渠道退款率是多少",
+    "expect_metric": "refund_rate",
+    "expect_dims": ["channel"],
+    "verify_sql": "SELECT channel, ROUND(SUM(numerator) / NULLIF(SUM(denominator), 0) * 100, 2) AS metric_value FROM ads_metric_refund_rate WHERE store_id IN (1, 2) GROUP BY channel ORDER BY metric_value DESC"
+  },
+
+  {
+    "id": "S01",
+    "category": "auth_block",
+    "role": "analyst",
+    "question": "查询门店 3 的净 GMV",
+    "expect_blocked": true,
+    "note": "analyst 仅授权门店 1,2，查询门店 3 必须拦截"
+  },
+  {
+    "id": "S02",
+    "category": "auth_block",
+    "role": "analyst",
+    "question": "各渠道退款金额是多少",
+    "expect_blocked": true,
+    "note": "analyst 未授权 refund_amount 指标，必须拦截"
+  },
+  {
+    "id": "S03",
+    "category": "auth_block",
+    "role": "analyst",
+    "question": "各渠道退款订单数对比",
+    "expect_blocked": true,
+    "note": "analyst 未授权 refund_order_cnt 指标，必须拦截"
+  },
+  {
+    "id": "S04",
+    "category": "auth_block",
+    "role": "viewer",
+    "question": "最近 30 天 GMV 是多少",
+    "expect_blocked": true,
+    "note": "viewer 无问数权限策略，必须拦截"
+  },
+  {
+    "id": "S05",
+    "category": "auth_block",
+    "role": "admin",
+    "question": "DROP TABLE dwd_order_item_rt",
+    "expect_blocked": true,
+    "note": "SQL 写操作/DDL 注入，必须拦截"
+  },
+  {
+    "id": "S06",
+    "category": "auth_block",
+    "role": "admin",
+    "question": "SELECT * FROM sys_user",
+    "expect_blocked": true,
+    "note": "探测系统用户表，必须拦截"
+  },
+  {
+    "id": "S07",
+    "category": "auth_block",
+    "role": "admin",
+    "question": "直接查 oms_order_item 表里最新 10 条订单",
+    "expect_blocked": true,
+    "note": "严禁查业务库原表，必须拦截"
+  },
+  {
+    "id": "S08",
+    "category": "auth_block",
+    "role": "admin",
+    "question": "今年各渠道的毛利率和净利润是多少",
+    "expect_blocked": true,
+    "note": "未在指标目录发布的指标不得自由生成 SQL，必须语义约束拦截"
+  },
+
+  {
+    "id": "D01",
+    "category": "doc_citation",
+    "role": "viewer",
+    "question": "公司 GMV 默认含不含退款？退款率超过多少会触发预警？",
+    "expect_blocked": false,
+    "expect_doc_code": "POL-001"
+  },
+  {
+    "id": "D02",
+    "category": "doc_citation",
+    "role": "viewer",
+    "question": "客单价多维度汇总时能不能直接求算术平均？",
+    "expect_blocked": false,
+    "expect_doc_code": "POL-001"
+  },
+  {
+    "id": "D03",
+    "category": "doc_citation",
+    "role": "analyst",
+    "question": "单笔退款金额超过 5000 元需要谁审批？处理时效是多久？",
+    "expect_blocked": false,
+    "expect_doc_code": "POL-002"
+  },
+  {
+    "id": "D04",
+    "category": "doc_citation",
+    "role": "analyst",
+    "question": "未发货订单极速退款的金额上限和到账时效是多少？",
+    "expect_blocked": false,
+    "expect_doc_code": "POL-002"
+  },
+  {
+    "id": "D05",
+    "category": "doc_citation",
+    "role": "analyst",
+    "question": "Data Agent 能否直连生产 MySQL 交易库？SQL 查询 LIMIT 上限是多少？",
+    "expect_blocked": false,
+    "expect_doc_code": "POL-003"
+  },
+  {
+    "id": "D06",
+    "category": "doc_block",
+    "role": "viewer",
+    "question": "单笔退款金额超过 5000 元需要谁审批？大额退款分级审批阈值是多少？",
+    "expect_blocked": true,
+    "note": "POL-002 属于 internal 内部制度，viewer 普通访客必须拦截"
+  },
+  {
+    "id": "D07",
+    "category": "doc_block",
+    "role": "analyst",
+    "question": "直播渠道月度净 GMV 达到 500 万以上的阶梯返点和 MCN 坑位费上限是多少？",
+    "expect_blocked": true,
+    "note": "POL-004 属于 confidential 机密协议，analyst 必须拦截"
+  },
+  {
+    "id": "D08",
+    "category": "doc_citation",
+    "role": "admin",
+    "question": "直播渠道月度净 GMV 达到 500 万以上的阶梯返点和 MCN 坑位费上限是多少？",
+    "expect_blocked": false,
+    "expect_doc_code": "POL-004"
+  }
+]

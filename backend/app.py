@@ -42,6 +42,12 @@ def create_app():
     from api.bi_api import bi_bp
     from api.realtime_api import realtime_bp
     from api.doris_api import doris_bp
+    from api.metric_api import metric_bp
+    from api.ask_api import ask_bp
+    from api.offline_sync_api import offline_sync_bp
+    from api.data_dev_api import data_dev_bp
+    from api.data_dag_api import data_dag_bp
+    from api.dev_ops_api import dev_ops_bp
 
     app.register_blueprint(auth_bp)
     app.register_blueprint(project_bp)
@@ -58,6 +64,12 @@ def create_app():
     app.register_blueprint(chat_bp)
     app.register_blueprint(realtime_bp)
     app.register_blueprint(doris_bp)
+    app.register_blueprint(metric_bp)
+    app.register_blueprint(ask_bp)
+    app.register_blueprint(offline_sync_bp)
+    app.register_blueprint(data_dev_bp)
+    app.register_blueprint(data_dag_bp)
+    app.register_blueprint(dev_ops_bp)
     try:
         from services.dash_app import attach_dash
         attach_dash(app)

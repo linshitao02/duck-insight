@@ -1,0 +1,109 @@
+# Duck Insight 离线数仓与调度栈：Hadoop HDFS + DataX + DolphinScheduler Standalone
+# 加入 realtime_default 网络，可直接通过容器名连接 realtime-mysql 与 doris-fe
+
+name: duck-insight-offline
+
+services:
+  namenode:
+    image: apache/hadoop:3.3.6
+    container_name: offline-namenode
+    hostname: namenode
+    user: "0:0"
+    restart: unless-stopped
+    command: ["bash", "-c", "mkdir -p /tmp/hadoop-hadoop/dfs/name && if [ ! -f /tmp/hadoop-hadoop/dfs/name/current/VERSION ]; then hdfs namenode -format -force -nonInteractive; fi && exec hdfs namenode"]
+    ports:
+      - "0.0.0.0:9870:9870"
+      - "127.0.0.1:9000:9000"
+    env_file:
+      - ./offline/hadoop.env
+    volumes:
+      - offline-hdfs-nn:/tmp/hadoop-hadoop/dfs/name
+    networks:
+      - realtime_default
+    mem_limit: 768m
+
+  datanode:
+    image: apache/hadoop:3.3.6
+    container_name: offline-datanode
+    hostname: datanode
+    user: "0:0"
+    restart: unless-stopped
+    command: ["bash", "-c", "mkdir -p /tmp/hadoop-hadoop/dfs/data && exec hdfs datanode"]
+    ports:
+      - "0.0.0.0:9864:9864"
+    env_file:
+      - ./offline/hadoop.env
+    volumes:
+      - offline-hdfs-dn:/tmp/hadoop-hadoop/dfs/data
+    depends_on:
+      - namenode
+    networks:
+      - realtime_default
+    mem_limit: 640m
+
+  dolphinscheduler:
+    image: apache/dolphinscheduler-standalone-server:3.2.2
+    container_name: offline-dolphinscheduler
+    hostname: dolphinscheduler
+    restart: unless-stopped
+    ports:
+      - "0.0.0.0:12345:12345"
+    environment:
+      TZ: Asia/Shanghai
+      JAVA_OPTS: "-Xms512m -Xmx1536m -XX:+UseG1GC"
+    volumes:
+      - offline-ds-data:/opt/dolphinscheduler/logs
+    networks:
+      - realtime_default
+    mem_limit: 2304m
+
+  datax:
+    build:
+      context: ./offline
+      dockerfile: datax.Dockerfile
+    image: duck-insight-datax:latest
+    container_name: offline-datax
+    hostname: datax
+    restart: unless-stopped
+    volumes:
+      - offline-datax-jobs:/datax/jobs
+    networks:
+      - realtime_default
+    mem_limit: 1024m
+
+  hive-server:
+    image: apache/hive:4.0.0
+    container_name: offline-hive
+    hostname: hive-server
+    user: "0:0"
+    restart: unless-stopped
+    depends_on:
+      - namenode
+    environment:
+      SERVICE_NAME: hiveserver2
+      SERVICE_OPTS: "-Xms256m -Xmx1g"
+      HIVE_CUSTOM_CONF_DIR: /hive-custom-conf
+      HADOOP_USER_NAME: hadoop
+      TZ: Asia/Shanghai
+    ports:
+      - "0.0.0.0:10000:10000"
+    # /tmp 使用 tmpfs，避免容器重启后残留 HiveServer2 的 PID 文件导致启动失败
+    tmpfs:
+      - /tmp
+    volumes:
+      - ./offline/hive/conf:/hive-custom-conf:ro
+      - offline-hive-data:/opt/hive/data
+    networks:
+      - realtime_default
+    mem_limit: 2g
+
+networks:
+  realtime_default:
+    external: true
+
+volumes:
+  offline-hdfs-nn:
+  offline-hdfs-dn:
+  offline-ds-data:
+  offline-datax-jobs:
+  offline-hive-data:

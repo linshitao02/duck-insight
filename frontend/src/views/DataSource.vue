@@ -11,7 +11,7 @@
     <el-card shadow="never">
       <el-table :data="rows" stripe empty-text="还没有数据源，先新建一条 MySQL 连接">
         <el-table-column prop="name" label="名称" min-width="140" show-overflow-tooltip />
-        <el-table-column label="类型" width="90">
+        <el-table-column label="类型" width="160">
           <template #default="{ row }">{{ engineLabel(row.engine) }}</template>
         </el-table-column>
         <el-table-column label="连接" min-width="220" show-overflow-tooltip>
@@ -42,9 +42,8 @@
           <el-input v-model="dialog.form.name" placeholder="例如：生产 MySQL / 本机分析库" maxlength="64" show-word-limit />
         </el-form-item>
         <el-form-item label="类型">
-          <el-select v-model="dialog.form.engine" style="width: 100%">
-            <el-option label="MySQL" value="mysql" />
-            <el-option label="MariaDB" value="mariadb" />
+          <el-select v-model="dialog.form.engine" style="width: 100%" @change="onEngineChange">
+            <el-option v-for="opt in ENGINE_OPTIONS" :key="opt.value" :label="opt.label" :value="opt.value" />
           </el-select>
         </el-form-item>
         <el-form-item label="主机" required>
@@ -99,7 +98,9 @@
       <el-table :data="pagedViewerTables" v-loading="viewer.loadingTables" height="520" size="small">
         <el-table-column prop="database" label="库" width="160" />
         <el-table-column prop="table" label="表" min-width="180" />
-        <el-table-column prop="rows" label="约行数" width="100" />
+        <el-table-column label="行数" width="110">
+          <template #default="{ row }">{{ row.rows ?? '-' }}</template>
+        </el-table-column>
         <el-table-column prop="comment" label="注释" min-width="160" show-overflow-tooltip />
       </el-table>
       <ListPager
@@ -161,8 +162,25 @@ function blankForm() {
   }
 }
 
+const ENGINE_OPTIONS = [
+  { value: 'mysql', label: 'MySQL', port: 3306 },
+  { value: 'mariadb', label: 'MariaDB', port: 3306 },
+  { value: 'doris', label: 'Apache Doris', port: 9030 },
+  { value: 'hive', label: 'Apache Hive', port: 10000 },
+  { value: 'hdfs', label: 'Hadoop HDFS (WebHDFS)', port: 9870 },
+  { value: 'postgresql', label: 'PostgreSQL', port: 5432 },
+  { value: 'clickhouse', label: 'ClickHouse', port: 8123 },
+  { value: 'oracle', label: 'Oracle', port: 1521 },
+  { value: 'sqlserver', label: 'SQL Server', port: 1433 },
+]
+
 function engineLabel(e) {
-  return ({ mysql: 'MySQL', mariadb: 'MariaDB' }[e] || e || 'MySQL')
+  return ENGINE_OPTIONS.find(x => x.value === e)?.label || e || 'MySQL'
+}
+
+function onEngineChange(val) {
+  const hit = ENGINE_OPTIONS.find(x => x.value === val)
+  if (hit) dialog.form.port = hit.port
 }
 
 const load = async () => {

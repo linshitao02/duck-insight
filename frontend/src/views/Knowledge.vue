@@ -44,16 +44,34 @@
         </div>
       </template>
       <el-table :data="docs" stripe highlight-current-row @row-click="openDoc">
-        <el-table-column prop="name" label="文件" min-width="240" show-overflow-tooltip />
-        <el-table-column prop="chunk_count" label="分块" width="80" />
-        <el-table-column label="大小" width="110">
+        <el-table-column label="制度 / 文档" min-width="260">
+          <template #default="{ row }">
+            <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">
+              <el-tag v-if="row.doc_code" size="small" type="primary" effect="plain">{{ row.doc_code }}</el-tag>
+              <strong>{{ row.title || row.name }}</strong>
+            </div>
+            <div style="font-size:12px;color:#94a3b8">{{ row.name }} · {{ row.department || '公共知识库' }}</div>
+          </template>
+        </el-table-column>
+        <el-table-column prop="category" label="分类" width="100" />
+        <el-table-column label="密级权限" width="140">
+          <template #default="{ row }">
+            <el-tag :type="levelType(row.access_level)" size="small">
+              {{ levelLabel(row.access_level) }}
+            </el-tag>
+            <div style="font-size:11px;color:#64748b;margin-top:2px">{{ (row.allowed_roles || []).join(', ') }}</div>
+          </template>
+        </el-table-column>
+        <el-table-column prop="chunk_count" label="分块" width="72" />
+        <el-table-column label="大小" width="96">
           <template #default="{ row }">{{ formatSize(row.size) }}</template>
         </el-table-column>
-        <el-table-column prop="mtime" label="更新时间" min-width="180" />
-        <el-table-column label="操作" width="160" fixed="right">
+        <el-table-column prop="mtime" label="更新时间" min-width="165" />
+        <el-table-column label="操作" width="190" fixed="right">
           <template #default="{ row }">
             <el-button link type="primary" @click.stop="openDoc(row)">详情</el-button>
-            <el-button link type="danger" @click.stop="remove(row)">删除</el-button>
+            <el-button v-if="isAdmin" link type="warning" @click.stop="openPerm(row)">权限</el-button>
+            <el-button v-if="isAdmin" link type="danger" @click.stop="remove(row)">删除</el-button>
           </template>
         </el-table-column>
       </el-table>
@@ -98,18 +116,77 @@
     </el-drawer>
 
     <el-dialog v-model="chunkVisible" title="分块全文" width="640px" destroy-on-close>
-      <p class="muted">{{ chunkView?.source }} · 第 {{ chunkView?.idx }} 块 · {{ chunkView?.char_len }} 字</p>
+      <p class="muted">{{ chunkView?.source }} · 第 {{ chunkView?.idx }} 块 · {{ chunkView?.heading || '正文' }} · L{{ chunkView?.line_start || 1 }}-L{{ chunkView?.line_end || 1 }} · {{ chunkView?.char_len }} 字</p>
       <pre class="doc-text">{{ chunkView?.text }}</pre>
+    </el-dialog>
+
+    <el-dialog v-model="permDlg.visible" title="制度文档密级与访问权限" width="520px" destroy-on-close>
+      <el-form :model="permDlg.form" label-width="96px" size="small">
+        <el-form-item label="文件名"><el-input :model-value="permDlg.form.doc_name" disabled /></el-form-item>
+        <el-form-item label="制度编号"><el-input v-model="permDlg.form.doc_code" placeholder="如 POL-005" /></el-form-item>
+        <el-form-item label="制度标题"><el-input v-model="permDlg.form.title" /></el-form-item>
+        <el-form-item label="分类"><el-input v-model="permDlg.form.category" placeholder="数据规范 / 业务制度 / 财务机密" /></el-form-item>
+        <el-form-item label="归属部门"><el-input v-model="permDlg.form.department" /></el-form-item>
+        <el-form-item label="文档密级">
+          <el-select v-model="permDlg.form.access_level" style="width:100%" @change="onLevelChange">
+            <el-option label="公开 (public - 全员可见)" value="public" />
+            <el-option label="内部 (internal - admin / analyst)" value="internal" />
+            <el-option label="机密 (confidential - 仅 admin)" value="confidential" />
+          </el-select>
+        </el-form-item>
+        <el-form-item label="允许角色">
+          <el-checkbox-group v-model="permDlg.form.allowed_roles">
+            <el-checkbox label="admin">admin</el-checkbox>
+            <el-checkbox label="analyst">analyst</el-checkbox>
+            <el-checkbox label="user">user</el-checkbox>
+          </el-checkbox-group>
+        </el-form-item>
+      </el-form>
+      <template #footer>
+        <el-button @click="permDlg.visible = false">取消</el-button>
+        <el-button type="primary" @click="savePerm">保存权限</el-button>
+      </template>
     </el-dialog>
   </div>
 </template>
 
 <script setup>
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, reactive, ref } from 'vue'
 import { ElMessage } from 'element-plus'
-import { ragStatus, ragDocs, ragDocDetail, ragUpload, ragDelete, ragRebuild } from '@/api'
+import { useUserStore } from '@/stores/user'
+import { ragStatus, ragDocs, ragDocDetail, ragUpload, ragDelete, ragRebuild, ragUpdateDocPermission } from '@/api'
 import ListPager from '@/components/ListPager.vue'
 import { slicePage } from '@/utils/paging'
+
+const userStore = useUserStore()
+const isAdmin = computed(() => userStore.user?.role === 'admin')
+const levelLabel = (lv) => ({ public: '公开', internal: '内部', confidential: '机密' }[lv] || '公开')
+const levelType = (lv) => ({ public: 'success', internal: 'warning', confidential: 'danger' }[lv] || 'info')
+
+const permDlg = reactive({ visible: false, form: {} })
+const openPerm = (row) => {
+  permDlg.form = {
+    doc_name: row.name,
+    doc_code: row.doc_code || '',
+    title: row.title || row.name,
+    category: row.category || '业务制度',
+    department: row.department || '数据中台',
+    access_level: row.access_level || 'public',
+    allowed_roles: Array.isArray(row.allowed_roles) ? [...row.allowed_roles] : ['admin', 'analyst', 'user'],
+  }
+  permDlg.visible = true
+}
+const onLevelChange = (lv) => {
+  if (lv === 'confidential') permDlg.form.allowed_roles = ['admin']
+  else if (lv === 'internal') permDlg.form.allowed_roles = ['admin', 'analyst']
+  else permDlg.form.allowed_roles = ['admin', 'analyst', 'user']
+}
+const savePerm = async () => {
+  await ragUpdateDocPermission(permDlg.form)
+  ElMessage.success('文档权限已更新')
+  permDlg.visible = false
+  load(page.value)
+}
 
 const status = ref({})
 const docs = ref([])
