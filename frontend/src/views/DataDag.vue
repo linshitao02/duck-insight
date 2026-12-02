@@ -131,10 +131,10 @@
                 @dragstart="onDragTask($event, t)"
               >
                 <div class="cat-item-top">
-                  <strong>{{ t.label }}</strong>
-                  <span class="cat-pill sync">{{ t.category || '未分类' }}</span>
+                  <strong :title="t.label">{{ formatTaskParts(t.label).name }}</strong>
+                  <span class="cat-pill sync">{{ formatTaskParts(t.label).layer || t.category || '未分类' }}</span>
                 </div>
-                <div class="cat-meta">{{ t.sub }}</div>
+                <div class="cat-meta" :title="t.label">{{ t.sub }}</div>
               </div>
 
               <div class="cat-sub" style="margin-top:10px">数据开发匹配（{{ filteredDevTasks.length }}）</div>
@@ -147,8 +147,8 @@
                 @dragstart="onDragTask($event, t)"
               >
                 <div class="cat-item-top">
-                  <strong>{{ t.label }}</strong>
-                  <span class="cat-pill" :class="(t.engine || 'doris').toLowerCase()">{{ t.engine }}</span>
+                  <strong :title="t.label">{{ formatTaskParts(t.label).name }}</strong>
+                  <span class="cat-pill" :class="(t.engine || 'doris').toLowerCase()">{{ formatTaskParts(t.label).layer || t.engine }}</span>
                 </div>
                 <div class="cat-meta">
                   {{ t.workspace_name }}{{ t.folder_name ? ` / ${t.folder_name}` : '' }} · {{ t.target_table || t.edit_mode }}
@@ -175,8 +175,11 @@
                   draggable="true"
                   @dragstart="onDragTask($event, t)"
                 >
-                  <strong>{{ t.label }}</strong>
-                  <div class="cat-meta">{{ t.sub }}</div>
+                  <strong :title="t.label">{{ formatTaskParts(t.label).name }}</strong>
+                  <div class="cat-meta" :title="t.label">
+                    <span v-if="formatTaskParts(t.label).layer" class="layer-inline">{{ formatTaskParts(t.label).layer }}</span>
+                    {{ t.sub }}
+                  </div>
                 </div>
               </template>
 
@@ -191,8 +194,11 @@
                     draggable="true"
                     @dragstart="onDragTask($event, t)"
                   >
-                    <strong>{{ t.label }}</strong>
-                    <div class="cat-meta">{{ t.target_table || (t.edit_mode === 'sql' ? 'SQL 脚本' : '画布任务') }}</div>
+                    <strong :title="t.label">{{ formatTaskParts(t.label).name }}</strong>
+                    <div class="cat-meta" :title="t.label">
+                      <span v-if="formatTaskParts(t.label).layer" class="layer-inline">{{ formatTaskParts(t.label).layer }}</span>
+                      {{ t.target_table || (t.edit_mode === 'sql' ? 'SQL 脚本' : '画布任务') }}
+                    </div>
                   </div>
                 </div>
               </template>
@@ -261,6 +267,7 @@
             ⏰ {{ current.schedule_enabled ? `定时: ${current.schedule_cron || '未设置'}` : '配置定时调度' }}
           </el-button>
           <div style="flex:1" />
+          <el-button size="small" :disabled="!current.nodes.length" :loading="layouting" @click="onAutoLayout">自动美化</el-button>
           <el-button size="small" type="primary" @click="onSave">保存编排</el-button>
           <el-button v-if="current.id" size="small" type="success" :loading="running" @click="onRun">立即执行</el-button>
           <el-button v-if="current.id" size="small" type="warning" :loading="pushing" @click="onPushDs">推送 DolphinScheduler</el-button>
@@ -365,16 +372,26 @@
               <div class="port port-in" title="拖到此处连为下游" @mouseup.stop="finishDragLink(n)" />
               <div class="port port-out" title="按住拖拽连线到下游节点（可连多个并行分支）" @mousedown.stop="startDragLink($event, n)" />
               <div class="dn-head">
-                <el-tag size="small" :type="n.type === 'sync' ? 'primary' : 'success'">
-                  {{ n.type === 'sync' ? '离线同步' : '数据开发' }}
-                </el-tag>
+                <div class="dn-tags">
+                  <el-tag size="small" :type="n.type === 'sync' ? 'primary' : 'success'">
+                    {{ n.type === 'sync' ? '离线同步' : '数据开发' }}
+                  </el-tag>
+                  <el-tag
+                    v-if="formatTaskParts(n.label).layer"
+                    size="small"
+                    effect="plain"
+                    :type="layerTagType(formatTaskParts(n.label).layer)"
+                  >
+                    {{ formatTaskParts(n.label).layer }}
+                  </el-tag>
+                </div>
                 <div class="dn-ops">
                   <button class="dn-btn" title="也可点击此按钮再点目标节点连线" @click.stop="linkFrom = linkFrom === n.id ? null : n.id">连线</button>
                   <button class="dn-btn danger" @click.stop="removeNode(n.id)">×</button>
                 </div>
               </div>
-              <div class="dn-title">{{ n.label }}</div>
-              <div class="dn-sub">任务 #{{ n.ref_id }}</div>
+              <div class="dn-title" :title="n.label">{{ formatTaskParts(n.label).name }}</div>
+              <div class="dn-sub" :title="n.label">#{{ n.ref_id }} · {{ n.label }}</div>
             </div>
           </div>
         </div>
@@ -504,7 +521,7 @@
 import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import {
-  getDataDagStatus, getDataDagCatalog, listDataDags, saveDataDag,
+  getDataDagStatus, getDataDagCatalog, listDataDags, layoutDataDag, saveDataDag,
   deleteDataDag, runDataDag, pushDataDagToDs, getDataDagDsState, offlineDataDagFromDs, listDataDagRuns,
 } from '@/api'
 import { useDomainOptions } from '@/utils/domainStore'
@@ -610,6 +627,7 @@ const activeDevFolders = computed(() => {
 })
 const runs = ref([])
 const running = ref(false)
+const layouting = ref(false)
 const pushing = ref(false)
 const offlining = ref(false)
 const dsStateLoading = ref(false)
@@ -750,8 +768,32 @@ const backToDagList = async () => {
   await loadAll()
 }
 
-const NODE_W = 172
-const NODE_H = 74
+const NODE_W = 228
+const NODE_H = 96
+
+/** 去掉 [Agent] 前缀，拆出 ODS/DICT/… 层与表名，便于节点内完整辨认 */
+const formatTaskParts = (label) => {
+  const full = (label || '').trim()
+  const stripped = full.replace(/^\[Agent\]\s*/i, '')
+  const m = stripped.match(/^(ODS|DICT|DIM|DWD|DWS|ADS)\.(.+)$/i)
+  if (m) {
+    return { layer: m[1].toUpperCase(), name: m[2], full }
+  }
+  const m2 = stripped.match(/^(ods|dict|dim|dwd|dws|ads)_(.+)$/i)
+  if (m2) {
+    return { layer: m2[1].toUpperCase(), name: stripped, full }
+  }
+  return { layer: '', name: stripped || full || '未命名', full }
+}
+
+const layerTagType = (layer) => ({
+  ODS: 'primary',
+  DICT: 'info',
+  DIM: 'warning',
+  DWD: 'success',
+  DWS: 'danger',
+  ADS: '',
+}[layer] || 'info')
 
 const addTaskNode = (t, x, y) => {
   const id = `${t.type}_${t.ref_id}_${Date.now() % 10000}`
@@ -858,6 +900,129 @@ const edgePath = (srcId, dstId) => {
   const a = portOutOf(srcId)
   const b = portInOf(dstId)
   return bezierPath(a.x, a.y, b.x, b.y)
+}
+
+/** 与后端 data_dag_service.auto_layout_nodes 同算法（左→右分层 + 重心排序） */
+const autoLayoutNodesLocal = (nodes, edges) => {
+  if (!nodes?.length) return []
+  const out = nodes.map(n => ({ ...n }))
+  const nmap = Object.fromEntries(out.filter(n => n.id).map(n => [n.id, n]))
+  const ids = Object.keys(nmap)
+  if (!ids.length) return out
+
+  const preds = Object.fromEntries(ids.map(id => [id, []]))
+  const succs = Object.fromEntries(ids.map(id => [id, []]))
+  for (const e of edges || []) {
+    const s = e.source
+    const t = e.target
+    if (nmap[s] && nmap[t] && s !== t) {
+      preds[t].push(s)
+      succs[s].push(t)
+    }
+  }
+
+  const layerHint = (n) => {
+    const label = (n.label || '').toUpperCase()
+    const keys = ['ODS', 'DICT', 'DIM', 'DWD', 'DWS', 'ADS']
+    for (let i = 0; i < keys.length; i++) if (label.includes(keys[i])) return i
+    return (n.type || '') === 'sync' ? 0 : 3
+  }
+
+  const indeg = Object.fromEntries(ids.map(id => [id, preds[id].length]))
+  const order = []
+  const q = ids.filter(id => indeg[id] === 0)
+  while (q.length) {
+    const cur = q.shift()
+    order.push(cur)
+    for (const nxt of succs[cur]) {
+      indeg[nxt] -= 1
+      if (indeg[nxt] === 0) q.push(nxt)
+    }
+  }
+  for (const id of ids) if (!order.includes(id)) order.push(id)
+
+  const rank = Object.fromEntries(ids.map(id => [id, 0]))
+  for (const id of order) {
+    rank[id] = preds[id].length ? Math.max(...preds[id].map(p => rank[p])) + 1 : 0
+  }
+  const maxRank = Math.max(0, ...Object.values(rank))
+  const layers = Array.from({ length: maxRank + 1 }, () => [])
+  for (const id of order) layers[rank[id]].push(id)
+  for (let i = 0; i < layers.length; i++) {
+    layers[i].sort((a, b) => {
+      const ha = layerHint(nmap[a]) - layerHint(nmap[b])
+      if (ha) return ha
+      return String(nmap[a].label || '').localeCompare(String(nmap[b].label || '')) || a.localeCompare(b)
+    })
+  }
+
+  const bary = (nids, refPos, neighbors) => nids
+    .map((id, idx) => {
+      const refs = neighbors[id].filter(p => p in refPos).map(p => refPos[p])
+      const score = refs.length ? refs.reduce((s, v) => s + v, 0) / refs.length : (refPos[id] ?? idx)
+      return { score, hint: layerHint(nmap[id]), label: nmap[id].label || '', id }
+    })
+    .sort((a, b) => a.score - b.score || a.hint - b.hint || a.label.localeCompare(b.label) || a.id.localeCompare(b.id))
+    .map(x => x.id)
+
+  for (let pass = 0; pass < 4; pass++) {
+    for (let r = 1; r < layers.length; r++) {
+      const pos = Object.fromEntries(layers[r - 1].map((id, i) => [id, i]))
+      layers[r] = bary(layers[r], pos, preds)
+    }
+    for (let r = layers.length - 2; r >= 0; r--) {
+      const pos = Object.fromEntries(layers[r + 1].map((id, i) => [id, i]))
+      layers[r] = bary(layers[r], pos, succs)
+    }
+  }
+
+  const hGap = 96
+  const vGap = 40
+  const marginX = 40
+  const marginY = 40
+  const colW = NODE_W + hGap
+  const rowH = NODE_H + vGap
+  const maxRows = Math.max(1, ...layers.map(L => L.length))
+  const totalH = maxRows * rowH - vGap
+  layers.forEach((layer, r) => {
+    const layerH = layer.length ? layer.length * rowH - vGap : 0
+    const y0 = marginY + Math.max(0, Math.floor((totalH - layerH) / 2))
+    layer.forEach((id, i) => {
+      nmap[id].x = marginX + r * colW
+      nmap[id].y = y0 + i * rowH
+    })
+  })
+  return out
+}
+
+const applyLayoutResult = (laid) => {
+  const pos = new Map((laid || []).map(n => [n.id, n]))
+  current.nodes = current.nodes.map(n => {
+    const p = pos.get(n.id)
+    return p ? { ...n, x: p.x, y: p.y } : n
+  })
+  resetViewport()
+}
+
+const onAutoLayout = async () => {
+  if (!current.nodes.length) return ElMessage.warning('画布上还没有节点')
+  layouting.value = true
+  try {
+    try {
+      const res = await layoutDataDag({ nodes: current.nodes, edges: current.edges })
+      const laid = res.data?.nodes || []
+      if (!laid.length) throw new Error('empty')
+      applyLayoutResult(laid)
+    } catch {
+      // 后端未热加载 /layout 时本地同算法兜底
+      applyLayoutResult(autoLayoutNodesLocal(current.nodes, current.edges))
+    }
+    ElMessage.success('已自动美化排列（未保存，可点「保存编排」落库）')
+  } catch (e) {
+    ElMessage.error(e?.message || '自动美化失败')
+  } finally {
+    layouting.value = false
+  }
 }
 
 const onSave = async () => {
@@ -1104,6 +1269,12 @@ onBeforeUnmount(() => {
 .cat-sub { font-size: 11px; font-weight: 700; color: #64748b; margin-bottom: 6px; }
 .cat-item { padding: 7px 9px; margin-bottom: 6px; border: 1px solid #e2e8f0; border-left: 3px solid #2563eb; border-radius: 7px; background: #fff; cursor: grab; font-size: 12px; }
 .cat-item.dev { border-left-color: #059669; }
+.cat-item strong {
+  display: block; font-size: 12px; line-height: 1.35; color: #0f172a;
+  word-break: break-word; overflow-wrap: anywhere;
+}
+.cat-item-top strong { flex: 1; min-width: 0; }
+.cat-meta { margin-top: 3px; font-size: 11px; color: #64748b; line-height: 1.35; word-break: break-word; }
 .cat-meta { font-size: 11px; color: #64748b; margin-top: 2px; }
 .right-col { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 12px; display: flex; flex-direction: column; gap: 10px; min-height: 0; }
 .toolbar { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
@@ -1130,7 +1301,7 @@ onBeforeUnmount(() => {
 .edge-line { stroke: #475569; stroke-width: 2; transition: stroke 0.12s, stroke-width 0.12s; }
 .edge-group:hover .edge-line { stroke: #dc2626; stroke-width: 2.6; }
 .edge-draft { stroke: #2563eb; stroke-width: 2; stroke-dasharray: 5 4; pointer-events: none; }
-.dag-node { position: absolute; width: 172px; background: #fff; border: 1px solid #cbd5e1; border-top: 3px solid #2563eb; border-radius: 8px; padding: 8px 10px; cursor: move; box-shadow: 0 2px 8px rgba(15, 23, 42, 0.06); user-select: none; }
+.dag-node { position: absolute; width: 228px; min-height: 96px; background: #fff; border: 1px solid #cbd5e1; border-top: 3px solid #2563eb; border-radius: 8px; padding: 8px 10px; cursor: move; box-shadow: 0 2px 8px rgba(15, 23, 42, 0.06); user-select: none; }
 .dag-node.dev { border-top-color: #059669; }
 .dag-node.linking { border-color: #f59e0b; box-shadow: 0 0 0 2px rgba(245, 158, 11, 0.25); }
 .dag-node.link-target:hover { border-color: #2563eb; box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.22); }
@@ -1138,12 +1309,24 @@ onBeforeUnmount(() => {
 .port-in { left: -7px; cursor: crosshair; }
 .port-out { right: -7px; cursor: crosshair; border-color: #2563eb; }
 .port-out:hover, .dag-node.link-target:hover .port-in { transform: scale(1.28); background: #2563eb; border-color: #2563eb; }
-.dn-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px; }
-.dn-ops { display: flex; gap: 4px; }
+.dn-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 6px; margin-bottom: 6px; }
+.dn-tags { display: flex; flex-wrap: wrap; gap: 4px; min-width: 0; }
+.dn-ops { display: flex; gap: 4px; flex-shrink: 0; }
 .dn-btn { border: none; background: #f1f5f9; color: #475569; font-size: 10px; padding: 1px 6px; border-radius: 4px; cursor: pointer; }
 .dn-btn.danger:hover { background: #fee2e2; color: #dc2626; }
-.dn-title { font-size: 13px; font-weight: 600; color: #0f172a; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.dn-sub { font-size: 11px; color: #64748b; margin-top: 2px; }
+.dn-title {
+  font-size: 12px; font-weight: 650; color: #0f172a; line-height: 1.35;
+  word-break: break-word; overflow-wrap: anywhere;
+  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden;
+}
+.dn-sub {
+  font-size: 10px; color: #64748b; margin-top: 4px; line-height: 1.3;
+  word-break: break-all; overflow: hidden; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2;
+}
+.layer-inline {
+  display: inline-block; margin-right: 4px; padding: 0 5px; border-radius: 4px;
+  background: #eff6ff; color: #1d4ed8; font-size: 10px; font-weight: 600;
+}
 .runs-panel { flex: none; }
 .state-chips { display: flex; flex-wrap: wrap; gap: 4px; }
 .muted { font-size: 12px; color: var(--muted); }

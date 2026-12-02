@@ -53,7 +53,7 @@
 目前工业界真正跑通生产环境的 Data Engineering Agent（Databricks Assistant / Agent Bricks、Snowflake Cortex、阿里云 DataWorks Copilot、火山引擎 DataLeap、以及开源 LangGraph + dbt/MCP 方案），基本收敛为以下 4 条共性原则：
 
 1. **Plan-First / Spec-Driven（先蓝图、后执行）**
-   不让 Agent 边想边改生产库，而是先把源库探查结果转成一份可审阅的 **YAML/JSON 建模蓝图**（表映射、分区字段、主键、DWD 过滤条件、DWS 汇总维度、日/月/年指标清单、DAG 依赖边），人审过蓝图后再进入确定性执行阶段。
+   不让 Agent 边想边改生产库，而是先把源库探查结果转成一份可审阅的 **YAML/JSON 建模蓝图**（表映射、分区字段、主键、DIM 维表层实体、DWD 事实过滤条件、DWS 汇总粒度、日/月/年指标清单、DAG 依赖边），人审过蓝图后再进入确定性执行阶段。
 2. **Dry-Run & Quality Gate First（先校验试跑、后落表发布）**
    所有生成物必须过「静态规范校验 → 引擎 `EXPLAIN` → `LIMIT 10` 试跑 → 行数/主键空值/金额守恒核对」四关，才允许正式发布或推送调度。
 3. **Tool Stratification（工具按风险分级）**
@@ -124,6 +124,9 @@
 | | `describe_source_columns` | `GET /api/offline/sync/source/columns` | L0 只读 | 返回列名、类型、注释，供自动推断主键与时间列 |
 | | `list_dev_workspaces` | `GET /api/dev/workspaces` | L0 只读 | 获取开发大类（如 Hive 数仓开发）及绑定数据源 |
 | | `list_warehouse_tables` | `GET /api/dev/tables` & `/columns` | L0 只读 | 检查 ODS/DWD/DWS 表是否已存在及字段结构 |
+| **数据探查 & 蓝图** | `run_data_profile` | `POST /api/profile/run` | L0 只读 | 批量探查表级/字段画像、显式与隐式关联、孤儿检测与健康分 |
+| | `get_profile_report` | `GET /api/profile/reports/<id>` | L0 只读 | 读取结构化探查报告 JSON 与 Markdown |
+| | `generate_agent_blueprint` | `POST /api/profile/reports/<id>/ai-analyze` | L1 试跑 | 调用默认 LLM 产出业务语义解读与标准 `pipeline_spec.yaml` 蓝图 |
 | **离线同步 (ODS)** | `preview_sync_config` | `POST /api/offline/sync/preview-json` | L1 试跑 | 校验 DataX 字段映射与 HDFS/Hive 目标路径 |
 | | `upsert_offline_sync_task` | `GET/POST/PUT /api/offline/sync/tasks` | L2 草稿 | **按任务名幂等 Upsert**；强制校验业务域合法 |
 | | `run_offline_sync_task` | `POST /api/offline/sync/tasks/<id>/run` | L3 生效 | 触发 DataX 同步，内置超时轮询与失败日志摘要 |

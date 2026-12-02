@@ -54,6 +54,119 @@ def _topo_sort(nodes: list[dict], edges: list[dict]) -> list[dict]:
     return order
 
 
+def _layer_hint(node: dict) -> int:
+    """语义层优先级：同步/码表靠左，汇总靠右（同 rank 内排序用）。"""
+    label = (node.get("label") or "").upper()
+    ntype = (node.get("type") or "").lower()
+    for i, key in enumerate(("ODS", "DICT", "DIM", "DWD", "DWS", "ADS")):
+        if key in label:
+            return i
+    if ntype == "sync":
+        return 0
+    return 3
+
+
+def auto_layout_nodes(
+    nodes: list[dict],
+    edges: list[dict],
+    *,
+    node_w: int = 228,
+    node_h: int = 96,
+    h_gap: int = 88,
+    v_gap: int = 36,
+    margin_x: int = 40,
+    margin_y: int = 40,
+) -> list[dict]:
+    """分层自动美化：按依赖从左到右排层，层内按重心法减少交叉。
+
+    与前端画布端口方向一致（左入右出）。LangGraph / MCP / 画布按钮共用此算法。
+    """
+    if not nodes:
+        return []
+    # 浅拷贝，避免改坏调用方原引用之外的结构
+    out = [{**n} for n in nodes]
+    nmap = {n["id"]: n for n in out if n.get("id")}
+    if not nmap:
+        return out
+
+    preds: dict[str, list[str]] = {nid: [] for nid in nmap}
+    succs: dict[str, list[str]] = {nid: [] for nid in nmap}
+    for e in edges or []:
+        s, t = e.get("source"), e.get("target")
+        if s in nmap and t in nmap and s != t:
+            preds[t].append(s)
+            succs[s].append(t)
+
+    # 最长路径分层：保证边尽量指向右侧
+    rank: dict[str, int] = {nid: 0 for nid in nmap}
+    # 按拓扑松弛；有环时仍保留已算 rank，剩余节点排在末尾
+    try:
+        order = [n["id"] for n in _topo_sort(out, edges or [])]
+    except ValueError:
+        indeg = {nid: len(preds[nid]) for nid in nmap}
+        order = []
+        q = [nid for nid, d in indeg.items() if d == 0]
+        while q:
+            cur = q.pop(0)
+            order.append(cur)
+            for nxt in succs[cur]:
+                indeg[nxt] -= 1
+                if indeg[nxt] == 0:
+                    q.append(nxt)
+        leftovers = [nid for nid in nmap if nid not in order]
+        order.extend(leftovers)
+
+    for nid in order:
+        if preds[nid]:
+            rank[nid] = max(rank[p] for p in preds[nid]) + 1
+        else:
+            rank[nid] = 0
+
+    max_rank = max(rank.values()) if rank else 0
+    layers: list[list[str]] = [[] for _ in range(max_rank + 1)]
+    for nid in order:
+        layers[rank[nid]].append(nid)
+
+    # 层内初排：sync/语义层 + 标签
+    for i, layer in enumerate(layers):
+        layer.sort(key=lambda nid: (_layer_hint(nmap[nid]), (nmap[nid].get("label") or ""), nid))
+        layers[i] = layer
+
+    # 重心法：向前/向后各扫几轮，减少交叉
+    def _bary(nids: list[str], ref_pos: dict[str, int], neighbors: dict[str, list[str]]) -> list[str]:
+        scored = []
+        for nid in nids:
+            refs = [ref_pos[p] for p in neighbors[nid] if p in ref_pos]
+            score = sum(refs) / len(refs) if refs else float(ref_pos.get(nid, len(scored)))
+            scored.append((score, _layer_hint(nmap[nid]), nmap[nid].get("label") or "", nid))
+        scored.sort()
+        return [x[-1] for x in scored]
+
+    for _ in range(4):
+        # 自上而下（实际是左→右）：按前驱重心排
+        for r in range(1, len(layers)):
+            pos = {nid: i for i, nid in enumerate(layers[r - 1])}
+            layers[r] = _bary(layers[r], pos, preds)
+        # 自下而上：按后继重心排
+        for r in range(len(layers) - 2, -1, -1):
+            pos = {nid: i for i, nid in enumerate(layers[r + 1])}
+            layers[r] = _bary(layers[r], pos, succs)
+
+    # 坐标：列=rank，行=层内序号；各列垂直居中对齐
+    max_rows = max((len(L) for L in layers), default=1)
+    col_w = node_w + h_gap
+    row_h = node_h + v_gap
+    total_h = max_rows * row_h - v_gap
+    for r, layer in enumerate(layers):
+        layer_h = len(layer) * row_h - v_gap if layer else 0
+        y0 = margin_y + max(0, (total_h - layer_h) // 2)
+        for i, nid in enumerate(layer):
+            nmap[nid]["x"] = int(margin_x + r * col_w)
+            nmap[nid]["y"] = int(y0 + i * row_h)
+
+    return out
+
+
 def save_dag(payload: dict, user: dict | None = None, dag_id: int | None = None) -> dict:
     name = (payload.get("name") or "").strip()
     if not name:

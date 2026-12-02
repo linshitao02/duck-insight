@@ -206,7 +206,8 @@ const moduleGroups = [
   {
     name: '系统',
     items: [
-      { name: 'LLM / 提示词', icon: 'Setting', desc: '模型与模板配置', color: '#d6a16a' },
+      { name: 'LLM 配置', icon: 'Cpu', desc: '模型与密钥配置', color: '#d6a16a' },
+      { name: '提示词模板', icon: 'Document', desc: '系统/短问题模板', color: '#7c9cff' },
       { name: '用户管理', icon: 'User', desc: '账号与权限', color: '#d6a16a' }
     ]
   }

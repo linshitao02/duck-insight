@@ -2,7 +2,7 @@
   <el-container class="shell" direction="vertical">
     <!-- 顶部一级分类导航栏（对齐中台双层导航风格） -->
     <el-header v-if="!flush" class="top-nav">
-      <div class="top-brand" @click="router.push('/dashboard')">
+      <div class="top-brand" @click="router.push('/guide')">
         <img class="logo" src="/duck.png?v=insight" alt="Duck Insight" />
         <strong>Duck Insight</strong>
       </div>
@@ -79,13 +79,15 @@ const userStore = useUserStore()
 
 const flush = computed(() => !!route.meta.flush)
 
-const GROUP_ORDER = ['总览', '数据接入', '数据开发', '数据资产', '模型实验', '智能体', '系统管理']
+const GROUP_ORDER = ['总览', '数据接入', '数据探查', '数据开发', '数仓工厂', '数据资产', '模型实验', '智能体', '系统管理']
 
 const activeMenu = computed(() => {
   const p = route.path
   if (p.startsWith('/offline/sync')) return '/offline/sync'
   if (p.startsWith('/dev/tasks')) return '/dev/tasks'
   if (p.startsWith('/dev/dag')) return '/dev/dag'
+  if (p.startsWith('/dw-factory/audit')) return '/dw-factory/audit'
+  if (p.startsWith('/dw-factory')) return '/dw-factory'
   if (p.startsWith('/insight')) return '/insight'
   if (p.startsWith('/train')) return '/train'
   if (p.startsWith('/predict/records')) return '/predict/records'

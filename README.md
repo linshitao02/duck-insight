@@ -5,55 +5,95 @@
 <h1 align="center">Duck Insight</h1>
 
 <p align="center">
-  把表接进来，洗干净，训模型，再写成能回溯的洞察。<br/>
-  一个网页端的数据分析平台。没有 MySQL 时，直接用 SQLite。
+  从数据接入、探查到数仓工厂、指标口径、模型训练和智能问数，一条链路做完。<br/>
+  后端 Flask，界面 Vue 3。没有 MySQL 时，直接用 SQLite。
 </p>
 
 <p align="center">
-  <img src="docs/images/login.png" alt="Duck Insight 登录页" width="920" />
+  <a href="https://insight.ducklab.dpdns.org/"><strong>在线演示</strong></a>
+  &nbsp;·&nbsp;
+  <img alt="Python 3.12" src="https://img.shields.io/badge/Python-3.12-3776AB?logo=python&logoColor=white" />
+  <img alt="Vue 3" src="https://img.shields.io/badge/Vue-3-42B883?logo=vue.js&logoColor=white" />
+  <img alt="Flask" src="https://img.shields.io/badge/Flask-3-000000?logo=flask&logoColor=white" />
 </p>
 
 <p align="center">
-  <sub>打开就是登录页。左侧循环播放角色和数据画面，右侧进入平台。默认管理员 <code>admin</code> / <code>admin123</code>。</sub>
-</p>
-
-后端是 Flask，界面是 Vue 3。数据集、清洗规则、训练任务、预测记录和洞察报告都记在数据库里。模型可以接 DeepSeek，也可以接本机 Ollama。
-
-## 看一眼
-
-登录后先到工作台。上面是数据集、逻辑数据集、已训练模型和预测记录，下面是最近的训练和近 7 日次数。
-
-<p align="center">
-  <img src="docs/images/dashboard.png" alt="工作台：数据集、训练任务和近 7 日次数" width="920" />
-</p>
-
-<p align="center">
-  <sub>这张图来自 SQLite 上的一轮门店销量测试。当天训了 20 次，列表里能看到 MLP、Softmax、SVM 和 CatBoost。</sub>
-</p>
-
-训练页按任务查看算法、目标列、进度和指标。训完可以直接去预测，也可以删掉这次任务。
-
-<p align="center">
-  <img src="docs/images/train.png" alt="模型训练列表" width="920" />
-</p>
-
-看板从数据表生成。可以放指标卡、趋势、对比和构成，也可以从空白看板自己摆。
-
-<p align="center">
-  <img src="docs/images/bi.png" alt="BI 看板列表，门店试销看板有 8 个组件" width="920" />
+  <img src="docs/images/login.jpg" alt="Duck Insight 登录页" width="920" />
 </p>
 
 ## 能做什么
 
-- **接入数据。** 上传 CSV、TXT、Excel，或登记一个 MySQL 数据源再导入表。字段类型和角色会先推断出来，可以再改。
-- **洗数据。** 清洗规则是一组可复用的步骤：去重、拆日期、补缺失、类别编码、标准化。绑定到数据集后留下快照，训练和预测都走同一套规则。
-- **训模型。** 线性回归、岭回归、Lasso、逻辑回归、Softmax、SVM、多层感知机、决策树、随机森林、GBDT、XGBoost、LightGBM、CatBoost。文本列可以再试 BERT。训练记录指标和特征重要性。
-- **做预测。** 按原始列手填一行，或下载模板回传。日期拆分、编码和缩放在预测时套用训练时保存的清洗状态。
-- **看结果。** 工作台汇总数量和近 7 日训练次数。BI 看板按日期出趋势，按类别出对比和构成。
-- **写洞察。** 选一个已训练的模型和一个大模型，按评估指标和特征重要性生成报告。普通数据集用通用分析口吻；场景名里带电力或气象时，才使用那套业务提示词。
-- **问知识库。** 文档切块后做检索。问答和洞察都可以带上检索到的片段。
-- **排流程。** DAG 把数据集、清洗、训练和后续步骤连在一起，可以手动跑，也可以定时跑。
-- **账号。** 注册和登录之后，数据按用户分开。管理员可以管理用户。
+先把业务库或文件接进来，做探查和画像；再用 Data Agent 按蓝图配置 ODS / DIM / DWD / DWS，在数据开发里编排 DAG。指标口径统一维护后，可以训练模型、搭 BI 看板，也可以直接智能问数。大模型密钥和提示词模板加密保存在库里。
+
+接入支持 CSV / Excel / MySQL，以及离线 DataX 同步和实时 Flink / Kafka / Doris 链路。
+
+### 上手指南与工作台
+
+登录后先看上手指南：探查 → Agent 配置 → 人工发布。工作台汇总数据集、已训练模型和最近训练。
+
+<p align="center">
+  <img src="docs/images/guide.jpg" alt="上手指南：探查、Agent 配置到人工发布" width="920" />
+</p>
+
+<p align="center">
+  <img src="docs/images/dashboard.jpg" alt="工作台：数据集、训练任务和近 7 日次数" width="920" />
+</p>
+
+### 数据探查
+
+对源库多表做表级画像、字段统计、关联发现和质量诊断，生成探查报告和 Agent 建模蓝图。
+
+<p align="center">
+  <img src="docs/images/profile.jpg" alt="数据探查中心：健康分、表画像与质量问题" width="920" />
+</p>
+
+### 数仓工厂 Data Agent
+
+基于 LangGraph，按探查蓝图自动配置同步任务、分层 SQL 与全量 / T+1 两套 DAG。Agent 负责配置，跑数和推送 DolphinScheduler 仍由人工确认。
+
+<p align="center">
+  <img src="docs/images/dw-factory.jpg" alt="数仓工厂 Data Agent 作业列表" width="920" />
+</p>
+
+### 数据开发与 DAG
+
+按业务域和计算引擎管理开发任务，在画布上拖拽离线同步（DataX）与开发任务、连线编排，支持本地执行或一键推送调度。
+
+<p align="center">
+  <img src="docs/images/data-dev.jpg" alt="数据开发任务：按业务域和引擎分组" width="920" />
+</p>
+
+<p align="center">
+  <img src="docs/images/data-dag.jpg" alt="数据开发 DAG：拖拽连线与执行历史" width="920" />
+</p>
+
+### 指标口径
+
+统一维护实时 Doris 指标视图和离线 Hive / MySQL 口径，带业务术语、SQL 示例和行级权限策略。
+
+<p align="center">
+  <img src="docs/images/metrics.jpg" alt="指标口径中心：实时与离线指标列表" width="920" />
+</p>
+
+### 模型训练与 BI 看板
+
+线性模型、树模型和 Boosting 都可以训，记录指标和特征重要性。看板从数据表生成，可放指标卡、趋势、对比和构成。
+
+<p align="center">
+  <img src="docs/images/train.jpg" alt="模型训练任务列表" width="920" />
+</p>
+
+<p align="center">
+  <img src="docs/images/bi.jpg" alt="BI 看板列表" width="920" />
+</p>
+
+### 智能问数与洞察
+
+用自然语言问指标，经口径校验后返回图表和可展开 SQL。训练完成后，也可按评估指标和特征重要性生成可回溯的洞察报告。
+
+<p align="center">
+  <img src="docs/images/ask.jpg" alt="智能问数：退款金额口径与查询结果" width="920" />
+</p>
 
 ## 快速开始
 
@@ -103,20 +143,21 @@ docker compose up -d --build
 
 本机也可以不设环境变量，把连接写在 `backend/db.local.json`。这个文件已在 `.gitignore` 里。
 
-外部数据源仍然是 MySQL。平台自己的元数据库才会在 SQLite 和 MySQL 之间切换。
+外部数据源仍然可以是 MySQL、Hive 或 Doris。平台自己的元数据库才会在 SQLite 和 MySQL 之间切换。
 
 ## 目录
 
 ```text
-backend/     Flask、清洗、训练、预测、洞察和 RAG
+backend/     Flask API、探查、数仓工厂、训练、问数和 RAG
 frontend/    Vue 3 + Element Plus 界面
+mcp_server/  供 LangGraph 与外部 Agent 调用的 MCP 工具
 docker/      前端 Nginx 和后端两个容器
 dataset/     随仓库附带的小时级样例表
 db/          表结构
-docs/        登录页、工作台、训练和看板的界面图
+docs/        界面截图
 storage/     运行后的数据库、上传文件和模型，不进仓库
 ```
 
 ## 默认账号
 
-`admin` / `admin123`。部署到别人能访问的机器上之后，先改掉这个密码。大模型的密钥写在「LLM / 提示词」里，保存在数据库中，不要把 `storage/` 提交上去。
+`admin` / `admin123`。部署到别人能访问的机器上之后，先改掉这个密码。大模型密钥写在「LLM 配置」和「提示词模板」里，加密保存在数据库中，不要把 `storage/` 提交上去。

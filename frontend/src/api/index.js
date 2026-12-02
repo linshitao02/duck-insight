@@ -325,6 +325,7 @@ export const rerunDevOpsTask = (data) => request({ url: '/dev/ops/rerun', method
 export const getDataDagStatus = () => request({ url: '/dev/dags/status' })
 export const getDataDagCatalog = () => request({ url: '/dev/dags/catalog' })
 export const listDataDags = () => request({ url: '/dev/dags' })
+export const layoutDataDag = (data) => request({ url: '/dev/dags/layout', method: 'post', data })
 export const saveDataDag = (data, id) => id
   ? request({ url: `/dev/dags/${id}`, method: 'put', data })
   : request({ url: '/dev/dags', method: 'post', data })
@@ -342,3 +343,23 @@ export const saveDomain = (data, id) => id
   : request({ url: '/domains', method: 'post', data })
 export const toggleDomainStatus = (id, status) => request({ url: `/domains/${id}/status`, method: 'put', data: { status } })
 export const deleteDomain = (id) => request({ url: `/domains/${id}`, method: 'delete' })
+
+// 数据探查（Data Profiling）
+export const listProfileDatabases = (params) => request({ url: '/profile/databases', params })
+export const listProfileTables = (params) => request({ url: '/profile/tables', params })
+export const runDataProfile = (data) => request({ url: '/profile/run', method: 'post', data, timeout: 300000 })
+export const listProfileReports = () => request({ url: '/profile/reports' })
+export const getProfileReport = (id) => request({ url: `/profile/reports/${id}` })
+export const deleteProfileReport = (id) => request({ url: `/profile/reports/${id}`, method: 'delete' })
+export const aiAnalyzeProfileReport = (id, data = {}) =>
+  request({ url: `/profile/reports/${id}/ai-analyze`, method: 'post', data, timeout: 300000 })
+
+// 数仓工厂 DataAgent（LangGraph 确定性离线流水线）
+export const listDwAgentJobs = (params) => request({ url: '/dw-agent/jobs', params })
+export const getDwAgentJob = (id) => request({ url: `/dw-agent/jobs/${id}` })
+export const createDwAgentJob = (data) => request({ url: '/dw-agent/jobs', method: 'post', data })
+export const runDwAgentJob = (id, data = {}) => request({ url: `/dw-agent/jobs/${id}/run`, method: 'post', data, timeout: 300000 })
+export const approveDwAgentJob = (id) => request({ url: `/dw-agent/jobs/${id}/approve`, method: 'post', timeout: 300000 })
+export const listDwAgentAudits = (params) => request({ url: '/dw-agent/audits', params })
+export const previewDwAgentBlueprint = (data) => request({ url: '/dw-agent/preview', method: 'post', data, timeout: 120000 })
+export const getDwAgentEngine = () => request({ url: '/dw-agent/engine' })

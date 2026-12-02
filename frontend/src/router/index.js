@@ -6,9 +6,10 @@ const routes = [
   {
     path: '/',
     component: () => import('@/layouts/MainLayout.vue'),
-    redirect: '/dashboard',
+    redirect: '/guide',
     children: [
       // 一级分类：总览
+      { path: 'guide', name: 'Guide', component: () => import('@/views/Guide.vue'), meta: { title: '上手指南', icon: 'Reading', group: '总览' } },
       { path: 'dashboard', name: 'Dashboard', component: () => import('@/views/Dashboard.vue'), meta: { title: '工作台', icon: 'DataBoard', group: '总览' } },
       { path: 'power', name: 'PowerCockpit', component: () => import('@/views/PowerCockpit.vue'), meta: { title: '电力决策舱', icon: 'Lightning', hidden: true, group: '总览' } },
       { path: 'bi', name: 'BiBoard', component: () => import('@/views/BiBoard.vue'), meta: { title: 'BI 看板', icon: 'DataAnalysis', group: '总览' } },
@@ -34,6 +35,9 @@ const routes = [
       { path: 'realtime/doris', name: 'DorisSync', component: () => import('@/views/DorisSync.vue'), meta: { title: 'Doris 实时入库', icon: 'Coin', group: '数据接入' } },
       { path: 'realtime/ops', name: 'RealtimeOps', component: () => import('@/views/RealtimeOps.vue'), meta: { title: '实时运维中心', icon: 'Monitor', group: '数据接入' } },
 
+      // 一级分类：数据探查（源表画像、字段统计、关联发现与质量报告）
+      { path: 'profile', name: 'DataProfile', component: () => import('@/views/DataProfile.vue'), meta: { title: '数据探查报告', icon: 'Search', group: '数据探查' } },
+
       // 一级分类：数据开发（开发大类与目录树 + 画布/SQL + DAG 编排 + 运维中心）
       { path: 'dev/tasks', name: 'DataDev', component: () => import('@/views/DataDev.vue'), meta: { title: '数据开发任务', icon: 'EditPen', group: '数据开发' } },
       { path: 'dev/dag', name: 'DataDag', component: () => import('@/views/DataDag.vue'), meta: { title: '数据开发 DAG', icon: 'Share', group: '数据开发' } },
@@ -56,6 +60,12 @@ const routes = [
       { path: 'dag/new', name: 'DagNew', component: () => import('@/views/DagStudio.vue'), meta: { title: '新建训练编排', icon: 'Share', hidden: true, group: '模型实验' } },
       { path: 'dag/:id', name: 'DagEdit', component: () => import('@/views/DagStudio.vue'), meta: { title: '编辑训练编排', icon: 'Share', hidden: true, group: '模型实验' } },
 
+      // 一级分类：数仓工厂（LangGraph 确定性离线数仓 DataAgent）
+      { path: 'dw-factory', name: 'DwFactory', component: () => import('@/views/DwFactory.vue'), meta: { title: 'Data Agent', icon: 'Cpu', group: '数仓工厂' } },
+      { path: 'dw-factory/audit', name: 'DwAgentAudit', component: () => import('@/views/DwAgentAudit.vue'), meta: { title: 'Agent审计', icon: 'Tickets', group: '数仓工厂' } },
+      { path: 'dw-factory/audit/:jobId', name: 'DwAgentAuditDetail', component: () => import('@/views/DwAgentAuditDetail.vue'), meta: { title: '审计详情', icon: 'Tickets', hidden: true, group: '数仓工厂' } },
+      { path: 'dw-factory/:id', name: 'DwFactoryDetail', component: () => import('@/views/DwFactoryDetail.vue'), meta: { title: '作业详情', icon: 'Cpu', hidden: true, group: '数仓工厂' } },
+
       // 一级分类：智能体
       { path: 'ask', name: 'AskAgent', component: () => import('@/views/AskAgent.vue'), meta: { title: '智能问数', icon: 'TrendCharts', group: '智能体' } },
       { path: 'insight', name: 'Insight', component: () => import('@/views/Insight.vue'), meta: { title: '洞察报告', icon: 'Notebook', group: '智能体' } },
@@ -64,7 +74,8 @@ const routes = [
       { path: 'qa', name: 'QA', component: () => import('@/views/QA.vue'), meta: { title: '制度文档问答', icon: 'ChatDotRound', group: '智能体' } },
 
       // 一级分类：系统管理
-      { path: 'llm', name: 'LLM', component: () => import('@/views/LLMConfig.vue'), meta: { title: 'LLM / 提示词', icon: 'Setting', group: '系统管理' } },
+      { path: 'llm', name: 'LLM', component: () => import('@/views/LLMConfig.vue'), meta: { title: 'LLM 配置', icon: 'Cpu', group: '系统管理' } },
+      { path: 'prompts', name: 'PromptTemplates', component: () => import('@/views/PromptTemplates.vue'), meta: { title: '提示词模板', icon: 'Document', group: '系统管理' } },
       { path: 'domains', name: 'BusinessDomain', component: () => import('@/views/BusinessDomain.vue'), meta: { title: '业务域管理', icon: 'CollectionTag', roles: ['admin'], group: '系统管理' } },
       { path: 'user', name: 'User', component: () => import('@/views/User.vue'), meta: { title: '用户管理', icon: 'User', roles: ['admin'], group: '系统管理' } },
     ]

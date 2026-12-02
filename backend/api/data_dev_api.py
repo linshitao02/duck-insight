@@ -133,6 +133,10 @@ def dev_tables():
     try:
         return ok(data_dev_service.list_tables(source_id=sid, database=db))
     except Exception as e:
+        msg = str(e)
+        # 目标库尚未被 DataAgent/运维创建时，返回空列表而不是阻断整个开发页
+        if "Unknown database" in msg or "1049" in msg or "does not exist" in msg.lower():
+            return ok([])
         return fail(f"读取表列表失败: {e}")
 
 

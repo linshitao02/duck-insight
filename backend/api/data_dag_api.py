@@ -69,6 +69,18 @@ def node_catalog():
     return ok({"sync_tasks": sync_tasks, "dev_tasks": dev_tasks, "workspaces": workspaces})
 
 
+@data_dag_bp.route("/layout", methods=["POST"])
+@login_required
+def dag_layout():
+    """自动美化：按依赖分层重算节点坐标（不落库，由前端决定是否保存）。"""
+    body = request.get_json(silent=True) or {}
+    try:
+        nodes = data_dag_service.auto_layout_nodes(body.get("nodes") or [], body.get("edges") or [])
+        return ok({"nodes": nodes, "edges": body.get("edges") or []}, "已自动美化排列")
+    except Exception as e:
+        return fail(str(e))
+
+
 @data_dag_bp.route("", methods=["GET"])
 @login_required
 def dag_list():

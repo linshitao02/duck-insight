@@ -295,7 +295,7 @@ def _llm_parse_intent(
     table_context: str = "",
 ) -> dict | None:
     """调用 LLM 将自然语言问题转换为受控 JSON 意图（绝不直接生成可执行 SQL）。"""
-    cfg = LLMService.default_llm()
+    cfg = LLMService.default_llm(with_secret=True)
     if not cfg:
         return None
     if not int(cfg.get("is_local_llm") or 0) and not (cfg.get("api_key") or "").strip():
@@ -766,7 +766,7 @@ def _llm_parse_adhoc_plan(
     matched_terms: list[dict],
 ) -> dict | None:
     """调用 LLM 生成 Query Plan JSON（允许使用关系白名单内的 JOIN，绝不输出 SQL）。"""
-    cfg = LLMService.default_llm()
+    cfg = LLMService.default_llm(with_secret=True)
     if not cfg:
         return None
     if not int(cfg.get("is_local_llm") or 0) and not (cfg.get("api_key") or "").strip():

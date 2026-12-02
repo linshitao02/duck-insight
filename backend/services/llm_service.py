@@ -9,6 +9,13 @@ from config import DEFAULT_LLM_BASE_URL, DEFAULT_LLM_MODEL, DEFAULT_SYSTEM_PROMP
 from services.rag_service import get_rag_service
 from utils.db import delete, insert, query, update
 from utils.jsonx import dumps, row_to_dict
+from utils.secret_crypto import (
+    decrypt_secret,
+    encrypt_secret,
+    is_encrypted,
+    looks_like_masked_placeholder,
+    mask_secret,
+)
 
 
 POWER_TRAIN_SYSTEM = (
@@ -90,11 +97,19 @@ def _strip_instruction_echo(text):
     return cleaned or raw
 
 
-def serialize_llm(row):
+def serialize_llm(row, with_secret: bool = False):
+    """API 默认不返回明文 api_key；内部调用传 with_secret=True 才解密。"""
     if not row:
         return None
     data = row_to_dict(row)
     data["model"] = data.get("model_name")
+    stored = data.get("api_key") or ""
+    data["has_api_key"] = bool(str(stored).strip())
+    data["api_key_masked"] = mask_secret(stored) if stored else ""
+    if with_secret:
+        data["api_key"] = decrypt_secret(stored)
+    else:
+        data.pop("api_key", None)
     return data
 
 
@@ -102,19 +117,39 @@ def serialize_prompt(row):
     return row_to_dict(row) if row else None
 
 
+def migrate_llm_api_keys() -> int:
+    """把库中仍为明文的 api_key 加密落库，返回迁移条数。"""
+    rows = query("SELECT id, api_key FROM llm_config") or []
+    n = 0
+    for r in rows:
+        raw = (r.get("api_key") or "").strip()
+        if not raw or is_encrypted(raw):
+            continue
+        update("llm_config", {"api_key": encrypt_secret(raw)}, "id=%s", (int(r["id"]),))
+        n += 1
+    return n
+
+
 class LLMService:
     @staticmethod
     def list_llm():
+        migrate_llm_api_keys()
         return [serialize_llm(r) for r in query("SELECT * FROM llm_config ORDER BY is_default DESC, id DESC")]
 
     @staticmethod
-    def get_llm(cid):
-        return serialize_llm(query("SELECT * FROM llm_config WHERE id=%s", (cid,), one=True))
+    def get_llm(cid, with_secret: bool = False):
+        return serialize_llm(
+            query("SELECT * FROM llm_config WHERE id=%s", (cid,), one=True),
+            with_secret=with_secret,
+        )
 
     @staticmethod
-    def default_llm():
+    def default_llm(with_secret: bool = False):
         row = query("SELECT * FROM llm_config WHERE is_default=1 AND status=1 ORDER BY id DESC", one=True)
-        return serialize_llm(row) or (LLMService.list_llm()[0] if LLMService.list_llm() else None)
+        if row:
+            return serialize_llm(row, with_secret=with_secret)
+        rows = query("SELECT * FROM llm_config ORDER BY is_default DESC, id DESC") or []
+        return serialize_llm(rows[0], with_secret=with_secret) if rows else None
 
     @staticmethod
     def save_llm(payload, cid=None):
@@ -122,7 +157,6 @@ class LLMService:
         data = {
             "name": payload.get("name"),
             "model_name": payload.get("model") or payload.get("model_name"),
-            "api_key": payload.get("api_key"),
             "base_url": payload.get("base_url"),
             "temperature": payload.get("temperature", 0.7),
             "max_tokens": payload.get("max_tokens", 2000),
@@ -132,6 +166,20 @@ class LLMService:
             "user_id": user.get("id"),
             "username": user.get("username"),
         }
+        incoming_key = payload.get("api_key")
+        if cid:
+            # 编辑：空/掩码占位 = 不改密钥；新明文才加密覆盖
+            if not looks_like_masked_placeholder(incoming_key):
+                data["api_key"] = encrypt_secret(incoming_key)
+        else:
+            # 新建：本地模型可无真实 key；非本地必须有
+            if looks_like_masked_placeholder(incoming_key):
+                if int(payload.get("is_local_llm") or 0):
+                    data["api_key"] = encrypt_secret("ollama")
+                else:
+                    raise ValueError("请填写 API Key")
+            else:
+                data["api_key"] = encrypt_secret(incoming_key)
         # 系统提示词已不在「LLM 配置」里维护：显式传入才更新，新建时才落平台默认值，
         # 避免每次保存都把库中已有值重置成默认值。
         if payload.get("system_prompt") is not None:
@@ -195,7 +243,12 @@ class LLMService:
 
     @staticmethod
     def _resolve(llm_config_id=None, prompt_id=None, scene=None):
-        cfg = LLMService.get_llm(llm_config_id) if llm_config_id else LLMService.default_llm()
+        # 调用链路需要明文 Key；API 列表/详情永不走 with_secret
+        cfg = (
+            LLMService.get_llm(llm_config_id, with_secret=True)
+            if llm_config_id
+            else LLMService.default_llm(with_secret=True)
+        )
         if not cfg:
             cfg = {
                 "model_name": DEFAULT_LLM_MODEL,
@@ -204,6 +257,7 @@ class LLMService:
                 "max_tokens": 2000,
                 "system_prompt": DEFAULT_SYSTEM_PROMPT,
                 "is_local_llm": 0,
+                "api_key": "",
             }
         prompt = None
         if prompt_id:
@@ -223,7 +277,7 @@ class LLMService:
         """
         base = (cfg.get("base_url") or DEFAULT_LLM_BASE_URL).rstrip("/")
         model = cfg.get("model_name") or cfg.get("model") or DEFAULT_LLM_MODEL
-        api_key = cfg.get("api_key") or ""
+        api_key = decrypt_secret(cfg.get("api_key") or "")
         temperature = float(cfg.get("temperature") or 0.7)
         max_tokens = int(cfg.get("max_tokens") or 2000)
         is_local = int(cfg.get("is_local_llm") or 0)
@@ -276,7 +330,7 @@ class LLMService:
         """
         base = (cfg.get("base_url") or DEFAULT_LLM_BASE_URL).rstrip("/")
         model = cfg.get("model_name") or cfg.get("model") or DEFAULT_LLM_MODEL
-        api_key = cfg.get("api_key") or ""
+        api_key = decrypt_secret(cfg.get("api_key") or "")
         is_local = int(cfg.get("is_local_llm") or 0)
 
         if not is_local and not api_key:

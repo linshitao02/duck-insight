@@ -115,14 +115,22 @@ def list_tables(source_id: int | None = None, database: str | None = None) -> li
 
     if eng == "mysql":
         src = info["src"]
+        # 先不指定 database 连接，避免目标库尚未创建时直接 1049
         conn = pymysql.connect(
             host=src["host"], port=int(src.get("port") or 3306),
             user=src.get("username") or "root", password=src.get("password") or "",
-            database=db or None, charset="utf8mb4", connect_timeout=8,
+            charset="utf8mb4", connect_timeout=8,
             cursorclass=pymysql.cursors.DictCursor,
         )
         try:
             with conn.cursor() as cur:
+                if db:
+                    cur.execute(
+                        "SELECT SCHEMA_NAME FROM information_schema.SCHEMATA WHERE SCHEMA_NAME=%s",
+                        (db,),
+                    )
+                    if not cur.fetchone():
+                        return []
                 cur.execute(
                     "SELECT TABLE_NAME AS table_name, TABLE_TYPE AS table_type, TABLE_COMMENT AS table_comment "
                     "FROM information_schema.tables WHERE TABLE_SCHEMA=%s ORDER BY TABLE_NAME",
@@ -142,7 +150,12 @@ def list_tables(source_id: int | None = None, database: str | None = None) -> li
     )
     try:
         cur = conn.cursor()
-        cur.execute(f"SHOW TABLES IN `{_check_ident(db_name, '库名')}`")
+        try:
+            cur.execute(f"SHOW TABLES IN `{_check_ident(db_name, '库名')}`")
+        except Exception as e:
+            if "does not exist" in str(e).lower() or "Unknown database" in str(e):
+                return []
+            raise
         rows = cur.fetchall()
         return [{"table_name": str(r[0]), "table_type": "HIVE TABLE", "table_comment": ""} for r in rows if r and r[0]]
     finally:
@@ -769,8 +782,22 @@ def _exec_hive(src: dict, database: str, stmts: list[str], dry_run: bool, target
             return affected, _clean_rows(preview)
         except Exception as e:
             last_err = e
-            if attempt < 2 and any(k in str(e) for k in ("TSocket read 0 bytes", "Broken pipe", "Connection reset", "Could not connect")):
-                time.sleep(1.5 * (attempt + 1))
+            msg = str(e)
+            transient = any(
+                k in msg
+                for k in (
+                    "TSocket read 0 bytes",
+                    "Broken pipe",
+                    "Connection reset",
+                    "Could not connect",
+                    "No route to host",
+                    "Connection refused",
+                    "EOF",
+                )
+            )
+            # Hive 容器 JVM 崩溃后重启需要更久（schematool + HS2），短 sleep 不够
+            if attempt < 2 and transient:
+                time.sleep(8 * (attempt + 1))
                 continue
             raise
         finally:

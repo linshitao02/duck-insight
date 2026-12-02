@@ -23,14 +23,20 @@ def llm_list():
 @login_required
 def llm_create():
     body = request.get_json(silent=True) or {}
-    return ok(LLMService.save_llm(body), "已保存")
+    try:
+        return ok(LLMService.save_llm(body), "已保存")
+    except ValueError as e:
+        return fail(str(e))
 
 
 @llm_bp.route("/llm/<int:cid>", methods=["PUT"])
 @login_required
 def llm_update(cid):
     body = request.get_json(silent=True) or {}
-    return ok(LLMService.save_llm(body, cid), "已更新")
+    try:
+        return ok(LLMService.save_llm(body, cid), "已更新")
+    except ValueError as e:
+        return fail(str(e))
 
 
 @llm_bp.route("/llm/<int:cid>", methods=["DELETE"])
@@ -45,7 +51,7 @@ def llm_delete(cid):
 def llm_test(cid):
     body = request.get_json(silent=True) or {}
     message = body.get("message") or "你好，请用一句话介绍你自己。"
-    cfg = LLMService.get_llm(cid)
+    cfg = LLMService.get_llm(cid, with_secret=True)
     if not cfg:
         return fail("配置不存在")
 

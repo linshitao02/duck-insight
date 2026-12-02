@@ -849,3 +849,25 @@ CREATE TABLE IF NOT EXISTS `sys_business_domain` (
   UNIQUE KEY `uk_domain_code` (`code`),
   UNIQUE KEY `uk_domain_name` (`name`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE IF NOT EXISTS `data_profile_report` (
+  `id` int NOT NULL AUTO_INCREMENT,
+  `name` varchar(128) NOT NULL COMMENT '探查报告名称',
+  `source_id` int DEFAULT NULL COMMENT '数据源ID',
+  `source_name` varchar(128) DEFAULT '' COMMENT '数据源名称',
+  `engine` varchar(32) DEFAULT 'mysql' COMMENT '引擎(mysql/hive/doris)',
+  `database_name` varchar(128) DEFAULT '' COMMENT '数据库名',
+  `table_count` int DEFAULT 0 COMMENT '探查表数量',
+  `total_rows` bigint DEFAULT 0 COMMENT '汇总行数',
+  `relation_count` int DEFAULT 0 COMMENT '发现关联关系数',
+  `issue_count` int DEFAULT 0 COMMENT '发现质量问题数',
+  `quality_score` int DEFAULT 100 COMMENT '综合数据健康分(0-100)',
+  `report_json` longtext COMMENT '完整结构化探查报告 JSON',
+  `markdown_text` longtext COMMENT '可导出 Markdown 报告全文',
+  `ai_insight` longtext COMMENT '大模型业务语义与质量治理深度解读',
+  `agent_spec_yaml` longtext COMMENT '可直接供 Data Agent 审批执行的 pipeline_spec.yaml 蓝图',
+  `elapsed_ms` int DEFAULT 0 COMMENT '探查耗时(ms)',
+  `created_by` varchar(64) DEFAULT '' COMMENT '创建人',
+  `create_time` datetime DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (`id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;

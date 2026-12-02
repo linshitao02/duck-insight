@@ -156,8 +156,8 @@
                         :class="{ active: current.id === t.id }"
                         @click="selectTask(t)"
                       >
-                        <span class="t-badge" :class="t.edit_mode">{{ t.edit_mode === 'canvas' ? '画布' : 'SQL' }}</span>
-                        <span class="t-name" :title="t.name">{{ t.name }}</span>
+                        <span class="t-badge" :class="t.edit_mode">{{ taskModeBadge(t) }}</span>
+                        <span class="t-name" :title="t.name">{{ displayTaskName(t) }}</span>
                         <el-tag size="small" :type="statusTag(t.last_status)">{{ t.last_status || 'IDLE' }}</el-tag>
                       </div>
                     </div>
@@ -170,8 +170,8 @@
                     :class="{ active: current.id === t.id }"
                     @click="selectTask(t)"
                   >
-                    <span class="t-badge" :class="t.edit_mode">{{ t.edit_mode === 'canvas' ? '画布' : 'SQL' }}</span>
-                    <span class="t-name" :title="t.name">{{ t.name }}</span>
+                    <span class="t-badge" :class="t.edit_mode">{{ taskModeBadge(t) }}</span>
+                    <span class="t-name" :title="t.name">{{ displayTaskName(t) }}</span>
                     <el-tag size="small" :type="statusTag(t.last_status)">{{ t.last_status || 'IDLE' }}</el-tag>
                   </div>
                 </div>
@@ -186,8 +186,8 @@
                 :class="{ active: current.id === t.id }"
                 @click="selectTask(t)"
               >
-                <span class="t-badge" :class="t.edit_mode">{{ t.edit_mode === 'canvas' ? '画布' : 'SQL' }}</span>
-                <span class="t-name" :title="t.name">{{ t.name }}</span>
+                <span class="t-badge" :class="t.edit_mode">{{ taskModeBadge(t) }}</span>
+                <span class="t-name" :title="t.name">{{ displayTaskName(t) }}</span>
                 <el-tag size="small" :type="statusTag(t.last_status)">{{ t.last_status || 'IDLE' }}</el-tag>
               </div>
 
@@ -652,6 +652,30 @@ const opLabel = (t) => OPERATORS.find(o => o.type === t)?.label || t
 const opColor = (t) => OPERATORS.find(o => o.type === t)?.color || '#3b82f6'
 const engineTag = (e) => ({ hive: 'warning', mysql: 'primary', doris: 'success' }[(e || '').toLowerCase()] || 'info')
 const statusTag = (s) => ({ SUCCESS: 'success', RUNNING: 'warning', FAILED: 'danger' }[s] || 'info')
+
+/** 侧栏短名：去掉 [Agent]/[FULL]/[T+1] 前缀，优先露出 层.表名 */
+function displayTaskName(t) {
+  const raw = String(t?.name || '').trim()
+  if (!raw) return t?.target_table || '未命名'
+  const stripped = raw.replace(/^\[Agent\](?:\[(?:FULL|T\+1)\])?\s*/i, '').trim()
+  if (stripped) return stripped
+  const layer = String(t?.layer || '').toUpperCase()
+  const obj = t?.target_table
+  if (obj) return layer ? `${layer}.${obj}` : obj
+  return raw
+}
+
+/** 侧栏角标：Agent 任务显示层名，普通任务仍显示 SQL/画布 */
+function taskModeBadge(t) {
+  const raw = String(t?.name || '')
+  if (/\[Agent\]/i.test(raw)) {
+    const layer = String(t?.layer || '').toUpperCase()
+    if (layer) return layer
+    const m = raw.match(/\b(ODS|DWD|DWS|DIM|DICT|ADS)\./i)
+    if (m) return m[1].toUpperCase()
+  }
+  return t?.edit_mode === 'canvas' ? '画布' : 'SQL'
+}
 
 const allSources = ref([])
 const devSources = computed(() =>
@@ -1329,15 +1353,23 @@ onBeforeUnmount(() => {
 
 .root-tasks-label { font-size: 11px; color: #94a3b8; margin: 6px 0 2px; padding-left: 4px; }
 .task-row {
-  display: flex; align-items: center; gap: 6px; padding: 6px 8px; border-radius: 6px;
+  display: flex; align-items: flex-start; gap: 6px; padding: 6px 8px; border-radius: 6px;
   border: 1px solid #e2e8f0; cursor: pointer; font-size: 12px; background: #fff;
 }
 .task-row:hover { border-color: #93c5fd; }
 .task-row.active { border-color: #2563eb; background: #eff6ff; }
-.t-badge { font-size: 10px; padding: 1px 5px; border-radius: 4px; font-weight: 600; flex-shrink: 0; }
+.task-row .el-tag { flex-shrink: 0; margin-top: 1px; }
+.t-badge {
+  font-size: 10px; padding: 1px 5px; border-radius: 4px; font-weight: 600;
+  flex-shrink: 0; margin-top: 1px; background: #f1f5f9; color: #475569;
+}
 .t-badge.canvas { background: #dbeafe; color: #1d4ed8; }
 .t-badge.sql { background: #f3e8ff; color: #7e22ce; }
-.t-name { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.t-name {
+  flex: 1; min-width: 0; font-size: 12px; line-height: 1.35; color: #0f172a;
+  overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical;
+  white-space: normal; word-break: break-word;
+}
 
 /* 右侧编辑器 */
 .editor-panel { background: #fff; border: 1px solid #e2e8f0; border-radius: 10px; padding: 12px; display: flex; flex-direction: column; gap: 10px; min-width: 0; }

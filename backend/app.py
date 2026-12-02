@@ -49,6 +49,8 @@ def create_app():
     from api.data_dag_api import data_dag_bp
     from api.dev_ops_api import dev_ops_bp
     from api.domain_api import domain_bp
+    from api.profile_api import profile_bp
+    from api.dw_agent_api import dw_agent_bp
 
     app.register_blueprint(auth_bp)
     app.register_blueprint(project_bp)
@@ -72,6 +74,8 @@ def create_app():
     app.register_blueprint(data_dag_bp)
     app.register_blueprint(dev_ops_bp)
     app.register_blueprint(domain_bp)
+    app.register_blueprint(profile_bp)
+    app.register_blueprint(dw_agent_bp)
     try:
         from services.dash_app import attach_dash
         attach_dash(app)

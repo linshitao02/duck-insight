@@ -128,6 +128,27 @@ def _ensure_dev_and_metric_columns():
                 "create_time DATETIME DEFAULT CURRENT_TIMESTAMP, "
                 "update_time DATETIME DEFAULT CURRENT_TIMESTAMP)"
             )
+            execute(
+                "CREATE TABLE IF NOT EXISTS data_profile_report ("
+                "id INTEGER PRIMARY KEY AUTOINCREMENT, "
+                "name TEXT NOT NULL, "
+                "source_id INTEGER, "
+                "source_name TEXT DEFAULT '', "
+                "engine TEXT DEFAULT 'mysql', "
+                "database_name TEXT DEFAULT '', "
+                "table_count INTEGER DEFAULT 0, "
+                "total_rows INTEGER DEFAULT 0, "
+                "relation_count INTEGER DEFAULT 0, "
+                "issue_count INTEGER DEFAULT 0, "
+                "quality_score INTEGER DEFAULT 100, "
+                "report_json TEXT, "
+                "markdown_text TEXT, "
+                "ai_insight TEXT, "
+                "agent_spec_yaml TEXT, "
+                "elapsed_ms INTEGER DEFAULT 0, "
+                "created_by TEXT DEFAULT '', "
+                "create_time DATETIME DEFAULT CURRENT_TIMESTAMP)"
+            )
         else:
             execute(
                 "CREATE TABLE IF NOT EXISTS `doris_routine_load_meta` ("
@@ -151,6 +172,39 @@ def _ensure_dev_and_metric_columns():
                 "PRIMARY KEY (`id`), UNIQUE KEY `uk_domain_code` (`code`), UNIQUE KEY `uk_domain_name` (`name`)"
                 ") ENGINE=InnoDB DEFAULT CHARSET=utf8mb4"
             )
+            execute(
+                "CREATE TABLE IF NOT EXISTS `data_profile_report` ("
+                "`id` int NOT NULL AUTO_INCREMENT, "
+                "`name` varchar(128) NOT NULL, "
+                "`source_id` int DEFAULT NULL, "
+                "`source_name` varchar(128) DEFAULT '', "
+                "`engine` varchar(32) DEFAULT 'mysql', "
+                "`database_name` varchar(128) DEFAULT '', "
+                "`table_count` int DEFAULT 0, "
+                "`total_rows` bigint DEFAULT 0, "
+                "`relation_count` int DEFAULT 0, "
+                "`issue_count` int DEFAULT 0, "
+                "`quality_score` int DEFAULT 100, "
+                "`report_json` longtext, "
+                "`markdown_text` longtext, "
+                "`ai_insight` longtext, "
+                "`agent_spec_yaml` longtext, "
+                "`elapsed_ms` int DEFAULT 0, "
+                "`created_by` varchar(64) DEFAULT '', "
+                "`create_time` datetime DEFAULT CURRENT_TIMESTAMP, "
+                "PRIMARY KEY (`id`)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4"
+            )
+
+        # 补齐 data_profile_report 的 AI 解读与 Agent 蓝图列
+        for col in ("ai_insight", "agent_spec_yaml", "agent_spec_json"):
+            _ensure_column("data_profile_report", col, "TEXT", "longtext")
+
+        # 数仓工厂 DataAgent 作业与审计表
+        try:
+            from services.dw_agent_service import ensure_tables as _ensure_dw_agent_tables
+            _ensure_dw_agent_tables()
+        except Exception as _e:
+            print(f"[数据库] dw_agent 表初始化跳过: {_e}")
 
         # 归集未绑定大类的历史开发任务到默认开发大类
         orphan = query("SELECT COUNT(*) AS c FROM dev_task WHERE workspace_id IS NULL", one=True)
@@ -467,10 +521,13 @@ def seed_defaults():
             "status": 1,
         })
 
+    from utils.secret_crypto import encrypt_secret
+    from services.llm_service import migrate_llm_api_keys
+
     ollama_cfg = {
         "name": "本地Ollama-qwen3:4b",
         "model_name": "qwen3:4b",
-        "api_key": "ollama",
+        "api_key": encrypt_secret("ollama"),
         "base_url": "http://127.0.0.1:11434",
         "temperature": 0.4,
         "max_tokens": 2500,
@@ -481,7 +538,7 @@ def seed_defaults():
         "status": 1,
     }
     if not query("SELECT id FROM llm_config", one=True):
-        # 只预置本机 Ollama（无密钥，指向 127.0.0.1）。
+        # 只预置本机 Ollama（无云端密钥，指向 127.0.0.1）。
         # 云端模型与 API Key 不内置，由用户在「LLM 配置」页面自行添加。
         insert("llm_config", ollama_cfg)
     else:
@@ -496,7 +553,7 @@ def seed_defaults():
                 "name": "本地Ollama-qwen3:4b",
                 "model_name": "qwen3:4b",
                 "base_url": "http://127.0.0.1:11434",
-                "api_key": "ollama",
+                "api_key": encrypt_secret("ollama"),
                 "is_local_llm": 1,
                 "is_default": 1,
                 "status": 1,
@@ -505,6 +562,11 @@ def seed_defaults():
             }, "id=%s", (row["id"],))
         else:
             insert("llm_config", ollama_cfg)
+    # 历史明文 api_key → 加密
+    try:
+        migrate_llm_api_keys()
+    except Exception:
+        pass
 
     prompts = [
         (

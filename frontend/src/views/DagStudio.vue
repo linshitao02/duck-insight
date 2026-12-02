@@ -390,7 +390,7 @@
                 : '依据上游训练指标与特征重要性生成洞察报告，运行后自动写入「洞察报告」列表；用户短问题召回知识库，系统提示词控制文风。' }}</p>
             </div>
             <div class="drawer-ops">
-              <el-button size="small" type="primary" plain @click="$router.push('/llm')">去配置提示词</el-button>
+              <el-button size="small" type="primary" plain @click="$router.push('/prompts')">去配置提示词</el-button>
               <el-button size="small" type="danger" plain @click="removeNode">删除节点</el-button>
               <el-button size="small" @click="selected = ''">收起</el-button>
             </div>
@@ -414,7 +414,7 @@
                         :value="m.id"
                       />
                     </el-select>
-                    <p class="hint mini">留空则用「LLM / 提示词」里标记为默认的模型。</p>
+                    <p class="hint mini">留空则用「LLM 配置」里标记为默认的模型。</p>
                   </el-form-item>
                 </el-col>
                 <el-col :md="12">
