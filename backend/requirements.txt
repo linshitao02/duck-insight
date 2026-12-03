@@ -21,3 +21,17 @@ sqlglot>=25.0.0
 langgraph>=0.2.0
 langchain-core>=0.3.0
 mcp>=1.2.0,<2
+
+# HiveServer2：数仓工厂 / 数据源浏览 / 离线同步 / 指标试跑均通过 pyhive 连接。
+# 代码里 auth='NONE'，但 PyHive 0.7 对该模式仍会 import thrift_sasl；用 pure-sasl 避免编译 sasl C 扩展。
+PyHive>=0.7.0
+thrift>=0.16.0
+thrift-sasl>=0.4.3
+pure-sasl>=0.6.2
+future>=0.18.0
+# DataX/离线主机 SSH 回退
+paramiko>=3.4.0
+# 密钥字段加密（utils/secret_crypto.py）
+cryptography>=42.0.0
+# PostgreSQL 数据源浏览
+psycopg2-binary>=2.9.9
