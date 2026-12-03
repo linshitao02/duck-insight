@@ -1,8 +1,15 @@
 # -*- coding: utf-8 -*-
 """InsightForge 数据分析平台 - Flask 入口"""
-import json
+import os
+import sys
 from datetime import datetime
 from decimal import Decimal
+import json
+
+# mcp_server 在仓库根目录；后端从 backend/ 启动时必须把根目录加入模块搜索路径
+_REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+if _REPO_ROOT not in sys.path:
+    sys.path.insert(0, _REPO_ROOT)
 
 from flask import Flask, jsonify
 from flask_cors import CORS

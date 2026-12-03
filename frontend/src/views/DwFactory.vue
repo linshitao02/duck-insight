@@ -334,7 +334,7 @@ async function doCreate() {
     ElMessage.success('作业已创建并运行至门禁（或已完成）')
     router.push(`/dw-factory/${job.id}`)
   } catch (e) {
-    ElMessage.error(e?.message || '创建失败')
+    // 请求拦截器已弹出后端错误，这里不再重复 toast
   } finally {
     creating.value = false
   }

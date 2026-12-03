@@ -26,6 +26,13 @@ services:
       TZ: Asia/Shanghai
     volumes:
       - duck-insight-data:/app/storage
+      # 让后端能 docker exec 到宿主机上的 offline-datax（与 HDFS/Hive 同机部署时需要）
+      - /var/run/docker.sock:/var/run/docker.sock
+      - /usr/bin/docker:/usr/bin/docker:ro
+    # 与 Doris / Flink / Kafka / realtime-mysql 同网段，才能解析 doris-fe、jobmanager、kafka
+    networks:
+      - default
+      - realtime_default
     restart: unless-stopped
 
   web:
@@ -39,6 +46,10 @@ services:
       backend:
         condition: service_healthy
     restart: unless-stopped
+
+networks:
+  realtime_default:
+    external: true
 
 volumes:
   duck-insight-data:

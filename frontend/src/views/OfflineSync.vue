@@ -6,12 +6,16 @@
         <p>通过向导字段映射或 DataX JSON 脚本实现多数据源之间的全量/增量离线同步（支持 Hive / HDFS / Doris 等目标），并可直接浏览 HDFS 落盘文件。</p>
       </div>
       <div class="head-ops">
-        <el-tag :type="status.hdfs?.ok ? 'success' : 'danger'" effect="light">
-          HDFS: {{ status.hdfs?.ok ? '正常' : '未就绪' }}
-        </el-tag>
-        <el-tag :type="status.datax?.ok ? 'success' : 'danger'" effect="light">
-          DataX: {{ status.datax?.ok ? '就绪' : '未就绪' }}
-        </el-tag>
+        <el-tooltip :content="status.hdfs?.message || (status.hdfs?.ok ? 'HDFS 正常' : 'HDFS 未就绪')" placement="bottom">
+          <el-tag :type="status.hdfs?.ok ? 'success' : 'danger'" effect="light">
+            HDFS: {{ status.hdfs?.ok ? '正常' : '未就绪' }}
+          </el-tag>
+        </el-tooltip>
+        <el-tooltip :content="status.datax?.message || (status.datax?.ok ? 'DataX 就绪' : 'DataX 未就绪')" placement="bottom">
+          <el-tag :type="status.datax?.ok ? 'success' : 'danger'" effect="light">
+            DataX: {{ status.datax?.ok ? '就绪' : '未就绪' }}
+          </el-tag>
+        </el-tooltip>
         <el-button size="small" @click="loadAll">刷新状态</el-button>
         <el-button type="primary" size="small" @click="openTaskDlg()">新建离线同步任务</el-button>
       </div>
