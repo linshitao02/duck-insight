@@ -1,5 +1,6 @@
 storage/**
 !storage/.gitkeep
+backend/logs/
 backend/db.local.json
 backend/catboost_info/
 **/__pycache__/

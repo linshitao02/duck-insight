@@ -14,7 +14,8 @@ services:
       MYSQL_USER: ${MYSQL_USER:-root}
       MYSQL_PASSWORD: ${MYSQL_PASSWORD:-}
       FLINK_REST_URL: ${FLINK_REST_URL:-http://jobmanager:8081}
-      FLINK_SQL_CLIENT_CMD: ${FLINK_SQL_CLIENT_CMD:-}
+      # 后端没有 Flink 客户端，通过挂载的 docker.sock 在 jobmanager 容器里执行 SQL 客户端
+      FLINK_SQL_CLIENT_CMD: "${FLINK_SQL_CLIENT_CMD:-docker exec -i realtime-jobmanager /opt/flink/bin/sql-client.sh -f /dev/stdin}"
       KAFKA_BOOTSTRAP: ${KAFKA_BOOTSTRAP:-kafka:9092}
       KAFKA_ADMIN_BOOTSTRAP: ${KAFKA_ADMIN_BOOTSTRAP:-kafka:9092}
       DORIS_HOST: ${DORIS_HOST:-doris-fe}
